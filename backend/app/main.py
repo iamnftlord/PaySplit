@@ -1,0 +1,124 @@
+"""FastAPI entrypoint and application factory for the PaySplit backend."""
+
+from __future__ import annotations
+
+import logging
+import time
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+
+from app.core.config import Settings, get_settings
+from app.core.database import check_db_connection, dispose_engine
+from app.core.logging import configure_logging, request_id_ctx
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Manage startup and shutdown lifecycle hooks."""
+    settings: Settings = app.state.settings
+    configure_logging(settings.log_level)
+    logger.info(
+        "Starting %s backend (env=%s, payment_provider=%s)",
+        settings.app_name,
+        settings.app_env,
+        settings.payment_provider,
+    )
+    try:
+        yield
+    finally:
+        dispose_engine()
+        logger.info("Shutdown complete; database engine disposed.")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    """Create and configure the FastAPI application instance."""
+    resolved_settings = settings or get_settings()
+
+    application = FastAPI(
+        title=resolved_settings.app_name,
+        version="0.1.0",
+        docs_url=None if resolved_settings.is_production else "/docs",
+        redoc_url=None if resolved_settings.is_production else "/redoc",
+        lifespan=lifespan,
+    )
+    application.state.settings = resolved_settings
+
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=list(resolved_settings.cors_origins),
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
+
+    @application.middleware("http")
+    async def request_context_and_security_headers(
+        request: Request,
+        call_next,
+    ) -> Response:
+        incoming_id = request.headers.get("X-Request-ID", "").strip()
+        request_id = incoming_id[:64] if incoming_id else str(uuid.uuid4())
+        token = request_id_ctx.set(request_id)
+        started_at = time.perf_counter()
+        try:
+            response: Response = await call_next(request)
+        finally:
+            duration_ms = (time.perf_counter() - started_at) * 1000
+            request_id_ctx.reset(token)
+
+        response.headers["X-Request-ID"] = request_id
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+        response.headers["Cache-Control"] = "no-store"
+
+        logger.info(
+            "%s %s -> %s (%.2fms)",
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
+        return response
+
+    @application.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        request_id = request_id_ctx.get()
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "Internal server error", "request_id": request_id},
+        )
+
+    @application.get("/health", tags=["system"])
+    def health_check() -> dict[str, str]:
+        """Liveness probe returning basic service status."""
+        return {"status": "ok"}
+
+    @application.get("/health/ready", tags=["system"])
+    def readiness_check() -> JSONResponse:
+        """Readiness probe verifying database connectivity."""
+        if check_db_connection():
+            return JSONResponse(
+                status_code=status.HTTP_200_OK,
+                content={"status": "ok", "database": "ok"},
+            )
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "error", "database": "unavailable"},
+        )
+
+    return application
+
+
+app = create_app()
