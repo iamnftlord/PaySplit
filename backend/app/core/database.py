@@ -30,12 +30,18 @@ class Base(DeclarativeBase):
 
 
 settings = get_settings()
+_connect_args = (
+    {"connect_timeout": 5}
+    if settings.database_url.startswith("postgresql")
+    else {}
+)
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,
     pool_recycle=1800,
     pool_size=5,
     max_overflow=10,
+    connect_args=_connect_args,
 )
 SessionLocal = sessionmaker(
     bind=engine,

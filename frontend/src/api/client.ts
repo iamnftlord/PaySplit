@@ -20,7 +20,7 @@ export class ApiError extends Error {
 const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ?? "";
 
-const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_TIMEOUT_MS = 15000;
 
 export interface RequestOptions extends Omit<RequestInit, "signal"> {
   signal?: AbortSignal;
@@ -112,7 +112,10 @@ export async function apiRequest<T>(
     return (await response.json()) as T;
   } catch (err) {
     if (timedOut) {
-      throw new ApiError(`Request timed out after ${timeoutMs}ms`, 408);
+      throw new ApiError(
+        `Request timed out after ${timeoutMs}ms. Make sure the PaySplit backend API is running and responsive.`,
+        408
+      );
     }
     if (err instanceof TypeError) {
       throw new ApiError(

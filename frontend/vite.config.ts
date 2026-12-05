@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import tailwindcss from "@tailwindcss/vite";
@@ -24,6 +25,21 @@ function isPortOpen(host: string, port: number): Promise<boolean> {
   });
 }
 
+function resolveBackendPython(backendDir: string): string {
+  if (process.env.PYTHON_BIN) {
+    return process.env.PYTHON_BIN;
+  }
+  const winVenvPython = path.join(backendDir, ".venv", "Scripts", "python.exe");
+  if (fs.existsSync(winVenvPython)) {
+    return winVenvPython;
+  }
+  const unixVenvPython = path.join(backendDir, ".venv", "bin", "python");
+  if (fs.existsSync(unixVenvPython)) {
+    return unixVenvPython;
+  }
+  return "python";
+}
+
 function autoStartBackendPlugin(): Plugin {
   let backendProc: ChildProcess | null = null;
 
@@ -44,7 +60,7 @@ function autoStartBackendPlugin(): Plugin {
       }
 
       const backendDir = path.resolve(__dirname, "../backend");
-      const pythonBin = process.env.PYTHON_BIN || "python";
+      const pythonBin = resolveBackendPython(backendDir);
 
       backendProc = spawn(
         pythonBin,
@@ -53,6 +69,8 @@ function autoStartBackendPlugin(): Plugin {
           "uvicorn",
           "app.main:app",
           "--reload",
+          "--reload-dir",
+          "app",
           "--host",
           BACKEND_HOST,
           "--port",
@@ -82,6 +100,8 @@ function createApiProxy(): ProxyOptions {
   return {
     target: BACKEND_TARGET,
     changeOrigin: true,
+    timeout: 15000,
+    proxyTimeout: 15000,
     configure: (proxy) => {
       proxy.on("error", (_err, _req, res) => {
         if ("writeHead" in res && !res.headersSent) {
@@ -106,6 +126,7 @@ export default defineConfig({
       "/health": createApiProxy(),
       "/auth": createApiProxy(),
       "/profile": createApiProxy(),
+      "/kyc": createApiProxy(),
     },
   },
 });

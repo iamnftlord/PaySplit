@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { fetchHealth } from "../api/health";
+import { fetchKycStatus, type KycStatusResponse } from "../api/kyc";
 import {
   fetchOnboardingStatus,
   type OnboardingStatusResponse,
@@ -49,6 +50,7 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const { token, user } = useAuth();
   const [onboarding, setOnboarding] = useState<OnboardingStatusResponse | null>(null);
+  const [kycDetails, setKycDetails] = useState<KycStatusResponse | null>(null);
   const [loadingOnboarding, setLoadingOnboarding] = useState<boolean>(true);
   const [onboardingError, setOnboardingError] = useState<string | null>(null);
   const [backendStatus, setBackendStatus] = useState<string>("Checking...");
@@ -62,9 +64,13 @@ export function DashboardPage() {
 
     if (token) {
       setLoadingOnboarding(true);
-      fetchOnboardingStatus(token, controller.signal)
-        .then((data) => {
-          setOnboarding(data);
+      Promise.all([
+        fetchOnboardingStatus(token, controller.signal),
+        fetchKycStatus(token, controller.signal),
+      ])
+        .then(([onboardingData, kycData]) => {
+          setOnboarding(onboardingData);
+          setKycDetails(kycData);
           setOnboardingError(null);
         })
         .catch((err) => {
@@ -348,10 +354,23 @@ export function DashboardPage() {
               </div>
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-[#475467]">KYC status</dt>
-                <dd className="m-0 font-medium capitalize text-[#B54708]">
+                <dd
+                  className={[
+                    "m-0 font-medium capitalize",
+                    kycUnlocked ? "text-[#067647]" : "text-[#B54708]",
+                  ].join(" ")}
+                >
                   {(onboarding?.kyc_status ?? "not_started").replace(/_/g, " ")}
                 </dd>
               </div>
+              {kycDetails?.masked_identifier && (
+                <div className="flex items-center justify-between py-2.5">
+                  <dt className="text-[#475467]">Verified ID</dt>
+                  <dd className="m-0 font-medium text-[#101828]">
+                    {kycDetails.id_type?.toUpperCase()} • {kycDetails.masked_identifier}
+                  </dd>
+                </div>
+              )}
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-[#475467]">API health</dt>
                 <dd className="m-0">

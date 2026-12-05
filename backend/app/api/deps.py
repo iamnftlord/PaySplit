@@ -11,6 +11,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.user import User
+from app.services.kyc import get_or_none_kyc_record, is_kyc_fully_approved
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -49,4 +50,37 @@ def require_verified_email(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Email verification is required before accessing this resource.",
         )
+    return current_user
+
+
+def require_kyc_approved(
+    current_user: User = Depends(require_verified_email),
+    db: Session = Depends(get_db),
+) -> User:
+    """Block restricted financial routes until profile setup and KYC are approved."""
+    if not current_user.profile_completed:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                "Profile setup is required before accessing this financial action. "
+                "Please select your country and phone number first."
+            ),
+        )
+
+    record = get_or_none_kyc_record(db, current_user)
+    if not is_kyc_fully_approved(current_user, record):
+        kyc_status = record.status if record is not None else "not_started"
+        next_step = (
+            record.next_action
+            if record is not None and record.next_action
+            else "Complete your identity verification (BVN or NIN) and biometric liveness check."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"KYC approval is required before accessing this financial action "
+                f"(current status: {kyc_status}). {next_step}"
+            ),
+        )
+
     return current_user

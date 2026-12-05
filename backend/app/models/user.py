@@ -11,6 +11,7 @@ from app.core.database import Base
 
 if TYPE_CHECKING:
     from app.models.email_verification import EmailVerification
+    from app.models.kyc_record import KycRecord
 
 
 class User(Base):
@@ -48,6 +49,11 @@ class User(Base):
 
     email_verifications: Mapped[list["EmailVerification"]] = relationship(
         back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    kyc_record: Mapped[Optional["KycRecord"]] = relationship(
+        back_populates="user",
+        uselist=False,
         cascade="all, delete-orphan",
     )
 

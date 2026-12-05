@@ -10,6 +10,16 @@ from app.providers.exceptions import (
     ProviderUnavailableError,
     ProviderValidationError,
 )
+from app.providers.kyc import (
+    KycProvider,
+    PaySplitKycStatus,
+    ProviderIdentityRequest,
+    ProviderIdentityResult,
+    ProviderLivenessResult,
+    ProviderLivenessSubmission,
+    map_provider_kyc_status,
+)
+from app.providers.mock_kyc import MockKycProvider
 from app.providers.mock_payment import MockProvider
 from app.providers.payment import (
     AccountLookupRequest,
@@ -32,10 +42,17 @@ __all__ = [
     "BankInfo",
     "IncomingPaymentEvent",
     "IncomingPaymentStatus",
+    "KycProvider",
+    "MockKycProvider",
     "MockProvider",
+    "PaySplitKycStatus",
     "PaymentProvider",
     "ProviderAuthError",
     "ProviderError",
+    "ProviderIdentityRequest",
+    "ProviderIdentityResult",
+    "ProviderLivenessResult",
+    "ProviderLivenessSubmission",
     "ProviderNotFoundError",
     "ProviderUnavailableError",
     "ProviderValidationError",
@@ -45,7 +62,9 @@ __all__ = [
     "VirtualAccountRequest",
     "VirtualAccountResult",
     "VirtualAccountStatus",
+    "get_kyc_provider",
     "get_payment_provider",
+    "map_provider_kyc_status",
 ]
 
 
@@ -56,3 +75,12 @@ def get_payment_provider() -> PaymentProvider:
     if settings.payment_provider == "mock":
         return MockProvider(webhook_secret=settings.mock_webhook_secret)
     raise ValueError(f"Unsupported payment provider: {settings.payment_provider}")
+
+
+@lru_cache(maxsize=1)
+def get_kyc_provider() -> KycProvider:
+    """Return the singleton KycProvider instance for the active configuration."""
+    settings = get_settings()
+    if settings.kyc_provider == "mock":
+        return MockKycProvider()
+    raise ValueError(f"Unsupported KYC provider: {settings.kyc_provider}")
