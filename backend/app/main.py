@@ -12,6 +12,9 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.routes.auth import router as auth_router
+from app.api.routes.mock_termii import router as mock_termii_router
+from app.api.routes.profile import router as profile_router
 from app.core.config import Settings, get_settings
 from app.core.database import check_db_connection, dispose_engine
 from app.core.logging import configure_logging, request_id_ctx
@@ -68,26 +71,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         request_id = incoming_id[:64] if incoming_id else str(uuid.uuid4())
         token = request_id_ctx.set(request_id)
         started_at = time.perf_counter()
+        response: Response | None = None
         try:
-            response: Response = await call_next(request)
+            response = await call_next(request)
+            return response
         finally:
             duration_ms = (time.perf_counter() - started_at) * 1000
+            if response is not None:
+                response.headers["X-Request-ID"] = request_id
+                response.headers["X-Content-Type-Options"] = "nosniff"
+                response.headers["X-Frame-Options"] = "DENY"
+                response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+                response.headers["Cache-Control"] = "no-store"
+                logger.info(
+                    "%s %s -> %s (%.2fms)",
+                    request.method,
+                    request.url.path,
+                    response.status_code,
+                    duration_ms,
+                )
             request_id_ctx.reset(token)
-
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-        response.headers["Cache-Control"] = "no-store"
-
-        logger.info(
-            "%s %s -> %s (%.2fms)",
-            request.method,
-            request.url.path,
-            response.status_code,
-            duration_ms,
-        )
-        return response
 
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(
@@ -117,6 +120,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content={"status": "error", "database": "unavailable"},
         )
+
+    application.include_router(auth_router)
+    application.include_router(profile_router)
+    if not resolved_settings.is_production:
+        application.include_router(mock_termii_router)
 
     return application
 

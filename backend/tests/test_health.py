@@ -38,11 +38,18 @@ def test_production_app_disables_openapi_docs() -> None:
         app_name="PaySplit",
         log_level="INFO",
         database_url="postgresql+psycopg2://user:pass@localhost:5432/paysplit",
+        jwt_secret_key="a-very-strong-production-secret-32chars!",
+        jwt_algorithm="HS256",
+        access_token_expire_minutes=60,
+        email_verification_expire_minutes=15,
+        resend_verification_cooldown_seconds=60,
+        resend_verification_max_per_hour=5,
         payment_provider="mock",
         kyc_provider="mock",
         mock_webhook_secret="secret",
         cors_origins=("https://app.paysplit.example",),
         feature_wallet_to_salary_transfer=False,
+        smtp_host="smtp.paysplit.example",
     )
     prod_app = create_app(prod_settings)
     assert prod_app.docs_url is None

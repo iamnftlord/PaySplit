@@ -1,0 +1,88 @@
+"""Shared pytest fixtures for transactional PostgreSQL tests and test doubles."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from dataclasses import dataclass
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
+
+from app.core.database import engine, get_db
+from app.core.rate_limit import resend_rate_limiter
+from app.main import app
+from app.services.email import EmailSender, get_email_sender
+
+
+@dataclass(frozen=True)
+class SentEmail:
+    to_email: str
+    first_name: str
+    code: str
+    expires_minutes: int
+
+
+class FakeEmailSender(EmailSender):
+    """In-memory email capture double for automated tests."""
+
+    def __init__(self) -> None:
+        self.sent: list[SentEmail] = []
+
+    def send_verification_email(
+        self,
+        *,
+        to_email: str,
+        first_name: str,
+        code: str,
+        expires_minutes: int,
+    ) -> None:
+        self.sent.append(
+            SentEmail(
+                to_email=to_email,
+                first_name=first_name,
+                code=code,
+                expires_minutes=expires_minutes,
+            )
+        )
+
+
+@pytest.fixture()
+def db_session() -> Generator[Session, None, None]:
+    """Provide a PostgreSQL session wrapped in a rolled-back outer transaction."""
+    connection = engine.connect()
+    transaction = connection.begin()
+    session = Session(bind=connection, join_transaction_mode="create_savepoint")
+    try:
+        yield session
+    finally:
+        session.close()
+        transaction.rollback()
+        connection.close()
+
+
+@pytest.fixture()
+def fake_email_sender() -> FakeEmailSender:
+    return FakeEmailSender()
+
+
+@pytest.fixture()
+def client(
+    db_session: Session,
+    fake_email_sender: FakeEmailSender,
+) -> Generator[TestClient, None, None]:
+    """FastAPI TestClient wired to rolled-back DB session and fake email sender."""
+    resend_rate_limiter.clear()
+
+    def _override_get_db() -> Generator[Session, None, None]:
+        yield db_session
+
+    app.dependency_overrides[get_db] = _override_get_db
+    app.dependency_overrides[get_email_sender] = lambda: fake_email_sender
+
+    try:
+        with TestClient(app) as test_client:
+            yield test_client
+    finally:
+        app.dependency_overrides.clear()
+        resend_rate_limiter.clear()

@@ -11,6 +11,12 @@ def _base_kwargs() -> dict:
         "app_name": "PaySplit",
         "log_level": "INFO",
         "database_url": "postgresql+psycopg2://user:pass@localhost:5432/paysplit",
+        "jwt_secret_key": "dev-only-insecure-secret-change-me-32bytes",
+        "jwt_algorithm": "HS256",
+        "access_token_expire_minutes": 60,
+        "email_verification_expire_minutes": 15,
+        "resend_verification_cooldown_seconds": 60,
+        "resend_verification_max_per_hour": 5,
         "payment_provider": "mock",
         "kyc_provider": "mock",
         "mock_webhook_secret": None,
@@ -37,4 +43,11 @@ def test_settings_rejects_empty_database_url() -> None:
     kwargs = _base_kwargs()
     kwargs["database_url"] = "   "
     with pytest.raises(ValueError, match="DATABASE_URL"):
+        Settings(**kwargs)
+
+
+def test_settings_rejects_default_jwt_secret_in_production() -> None:
+    kwargs = _base_kwargs()
+    kwargs["app_env"] = "production"
+    with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
         Settings(**kwargs)

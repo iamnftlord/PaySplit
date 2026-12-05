@@ -1,30 +1,59 @@
 export class ApiError extends Error {
   readonly status: number;
   readonly requestId: string | null;
+  readonly retryAfterSeconds: number | null;
 
-  constructor(message: string, status: number, requestId: string | null = null) {
+  constructor(
+    message: string,
+    status: number,
+    requestId: string | null = null,
+    retryAfterSeconds: number | null = null
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.requestId = requestId;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
 const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/+$/, "") ?? "";
 
-const DEFAULT_TIMEOUT_MS = 5000;
+const DEFAULT_TIMEOUT_MS = 8000;
 
 export interface RequestOptions extends Omit<RequestInit, "signal"> {
   signal?: AbortSignal;
   timeoutMs?: number;
+  token?: string | null;
+}
+
+interface ValidationIssue {
+  msg?: string;
+}
+
+function extractErrorMessage(body: unknown, fallback: string): string {
+  if (!body || typeof body !== "object") return fallback;
+  const record = body as { detail?: unknown };
+  if (typeof record.detail === "string" && record.detail.trim()) {
+    return record.detail;
+  }
+  if (Array.isArray(record.detail) && record.detail.length > 0) {
+    const messages = (record.detail as ValidationIssue[])
+      .map((item) => (typeof item?.msg === "string" ? item.msg.replace(/^Value error,\s*/i, "") : ""))
+      .filter(Boolean);
+    if (messages.length > 0) {
+      return messages.join(" ");
+    }
+  }
+  return fallback;
 }
 
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers, ...rest } = options;
+  const { signal, timeoutMs = DEFAULT_TIMEOUT_MS, headers, token, ...rest } = options;
 
   const controller = new AbortController();
   let timedOut = false;
@@ -44,34 +73,52 @@ export async function apiRequest<T>(
   }, timeoutMs);
 
   try {
+    const mergedHeaders: Record<string, string> = {
+      Accept: "application/json",
+      ...(rest.body ? { "Content-Type": "application/json" } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(headers as Record<string, string> | undefined),
+    };
+
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...rest,
-      headers: {
-        Accept: "application/json",
-        ...headers,
-      },
+      headers: mergedHeaders,
       signal: controller.signal,
     });
 
     const requestId = response.headers.get("X-Request-ID");
+    const retryAfterRaw = response.headers.get("Retry-After");
+    const retryAfterSeconds = retryAfterRaw ? Number.parseInt(retryAfterRaw, 10) : null;
 
     if (!response.ok) {
-      let detail = `Request failed with HTTP ${response.status}`;
+      let detail =
+        response.status >= 500
+          ? `Server error (HTTP ${response.status}). Make sure the backend API is running.`
+          : `Request failed with HTTP ${response.status}`;
       try {
-        const body = (await response.json()) as { detail?: string };
-        if (typeof body.detail === "string" && body.detail.trim()) {
-          detail = body.detail;
-        }
+        const body: unknown = await response.json();
+        detail = extractErrorMessage(body, detail);
       } catch {
-        // Ignore non-JSON error bodies and keep the HTTP status message.
+        // Ignore non-JSON error bodies and keep HTTP status fallback.
       }
-      throw new ApiError(detail, response.status, requestId);
+      throw new ApiError(
+        detail,
+        response.status,
+        requestId,
+        Number.isFinite(retryAfterSeconds) ? retryAfterSeconds : null
+      );
     }
 
     return (await response.json()) as T;
   } catch (err) {
     if (timedOut) {
       throw new ApiError(`Request timed out after ${timeoutMs}ms`, 408);
+    }
+    if (err instanceof TypeError) {
+      throw new ApiError(
+        "Unable to reach the PaySplit backend API. Make sure the backend server is running.",
+        503
+      );
     }
     throw err;
   } finally {

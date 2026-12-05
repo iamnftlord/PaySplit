@@ -1,79 +1,74 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { fetchHealth } from "./api/health";
+import type { ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { DashboardPage } from "./pages/DashboardPage";
+import { LandingPage } from "./pages/LandingPage";
+import { LoginPage } from "./pages/LoginPage";
+import { RegisterPage } from "./pages/RegisterPage";
+import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+
+function RequireVerifiedAuth({ children }: { children: ReactNode }) {
+  const { token, user, initializing } = useAuth();
+
+  if (initializing) {
+    return (
+      <main className="container">
+        <section className="card auth-card">
+          <p className="subtitle">Loading session...</p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!token || !user) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (!user.email_verified) {
+    return (
+      <Navigate
+        to="/verify-email"
+        replace
+        state={{
+          email: user.email,
+          notice: "Please verify your email address before continuing.",
+        }}
+      />
+    );
+  }
+
+  return <>{children}</>;
+}
+
+function DefaultRedirect() {
+  const { token, user, initializing } = useAuth();
+  if (initializing) return null;
+  if (token && user?.email_verified) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <Navigate to="/login" replace />;
+}
 
 export default function App() {
-  const [status, setStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
-  const [lastChecked, setLastChecked] = useState<string | null>(null);
-
-  const activeControllerRef = useRef<AbortController | null>(null);
-  const requestSeqRef = useRef<number>(0);
-
-  const checkHealth = useCallback(async () => {
-    activeControllerRef.current?.abort();
-    const controller = new AbortController();
-    activeControllerRef.current = controller;
-    const seq = ++requestSeqRef.current;
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const data = await fetchHealth(controller.signal);
-      if (seq !== requestSeqRef.current) return;
-      setStatus(data.status);
-      setLastChecked(new Date().toLocaleTimeString());
-    } catch (err) {
-      if (controller.signal.aborted && seq !== requestSeqRef.current) return;
-      if (err instanceof DOMException && err.name === "AbortError") return;
-      if (seq !== requestSeqRef.current) return;
-      setStatus(null);
-      setError(err instanceof Error ? err.message : "Failed to reach backend");
-    } finally {
-      if (seq === requestSeqRef.current) {
-        setLoading(false);
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkHealth();
-    return () => {
-      activeControllerRef.current?.abort();
-    };
-  }, [checkHealth]);
-
   return (
-    <main className="container">
-      <section className="card">
-        <h1>PaySplit</h1>
-        <p className="subtitle">Phase 0 — Project Setup &amp; Health Check</p>
-
-        <div
-          className="status-box"
-          role="status"
-          aria-live="polite"
-          aria-busy={loading}
-        >
-          <span className="label">Backend status</span>
-          {loading && <span className="badge pending">Checking...</span>}
-          {!loading && status && <span className="badge ok">{status}</span>}
-          {!loading && error && <span className="badge error">Error: {error}</span>}
-        </div>
-
-        {lastChecked && !error && (
-          <p className="meta">Last checked at {lastChecked}</p>
-        )}
-
-        <button
-          type="button"
-          onClick={() => void checkHealth()}
-          disabled={loading}
-        >
-          {loading ? "Checking..." : "Re-check /health"}
-        </button>
-      </section>
-    </main>
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/dashboard"
+            element={
+              <RequireVerifiedAuth>
+                <DashboardPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route path="*" element={<DefaultRedirect />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
   );
 }
