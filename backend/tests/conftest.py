@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.database import engine, get_db
 from app.core.rate_limit import resend_rate_limiter
 from app.main import app
+from app.providers import MockKycProvider, get_kyc_provider
 from app.services.email import EmailSender, get_email_sender
 
 
@@ -77,8 +79,12 @@ def client(
     def _override_get_db() -> Generator[Session, None, None]:
         yield db_session
 
+    test_settings = replace(get_settings(), kyc_provider="mock", dojah_mode="mock")
+    mock_kyc_provider = MockKycProvider()
     app.dependency_overrides[get_db] = _override_get_db
     app.dependency_overrides[get_email_sender] = lambda: fake_email_sender
+    app.dependency_overrides[get_settings] = lambda: test_settings
+    app.dependency_overrides[get_kyc_provider] = lambda: mock_kyc_provider
 
     try:
         with TestClient(app) as test_client:

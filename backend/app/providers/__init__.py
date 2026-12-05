@@ -1,14 +1,24 @@
 """Payment provider abstraction and cached provider registry."""
 
 from functools import lru_cache
+import logging
 
-from app.core.config import get_settings
+from fastapi import Depends
+
+logger = logging.getLogger(__name__)
+
+from app.core.config import Settings, get_settings
 from app.providers.exceptions import (
     ProviderAuthError,
     ProviderError,
     ProviderNotFoundError,
     ProviderUnavailableError,
     ProviderValidationError,
+)
+from app.providers.dojah import (
+    LiveDojahKycProvider,
+    MockDojahKycProvider,
+    verify_dojah_webhook_signature,
 )
 from app.providers.kyc import (
     KycProvider,
@@ -43,6 +53,8 @@ __all__ = [
     "IncomingPaymentEvent",
     "IncomingPaymentStatus",
     "KycProvider",
+    "LiveDojahKycProvider",
+    "MockDojahKycProvider",
     "MockKycProvider",
     "MockProvider",
     "PaySplitKycStatus",
@@ -77,10 +89,69 @@ def get_payment_provider() -> PaymentProvider:
     raise ValueError(f"Unsupported payment provider: {settings.payment_provider}")
 
 
-@lru_cache(maxsize=1)
-def get_kyc_provider() -> KycProvider:
-    """Return the singleton KycProvider instance for the active configuration."""
-    settings = get_settings()
-    if settings.kyc_provider == "mock":
+@lru_cache(maxsize=4)
+def _cached_kyc_provider(
+    app_env: str,
+    kyc_provider: str,
+    dojah_mode: str,
+    dojah_base_url: str,
+    dojah_app_id: str | None,
+    dojah_secret_key: str | None,
+    dojah_timeout_seconds: int,
+    dojah_liveness_threshold: float,
+) -> KycProvider:
+    if kyc_provider == "mock":
         return MockKycProvider()
-    raise ValueError(f"Unsupported KYC provider: {settings.kyc_provider}")
+    if kyc_provider == "dojah":
+        if dojah_mode == "mock":
+            return MockDojahKycProvider(liveness_threshold=dojah_liveness_threshold)
+        if (
+            app_env != "production"
+            and dojah_mode == "sandbox"
+            and (not dojah_app_id or not dojah_secret_key)
+        ):
+            logger.warning(
+                "DOJAH_MODE='sandbox' configured without DOJAH_APP_ID/DOJAH_SECRET_KEY "
+                "in %s; falling back to MockDojahKycProvider.",
+                app_env,
+            )
+            return MockDojahKycProvider(liveness_threshold=dojah_liveness_threshold)
+        settings = Settings(
+            app_env=app_env,
+            app_name="PaySplit",
+            log_level="INFO",
+            database_url="postgresql+psycopg2://localhost/unused",
+            jwt_secret_key="unused-key-for-provider-instantiation-32b",
+            jwt_algorithm="HS256",
+            access_token_expire_minutes=60,
+            email_verification_expire_minutes=15,
+            resend_verification_cooldown_seconds=60,
+            resend_verification_max_per_hour=5,
+            payment_provider="mock",
+            kyc_provider=kyc_provider,
+            mock_webhook_secret=None,
+            cors_origins=("http://localhost:5173",),
+            feature_wallet_to_salary_transfer=False,
+            dojah_mode=dojah_mode,
+            dojah_base_url=dojah_base_url,
+            dojah_app_id=dojah_app_id,
+            dojah_secret_key=dojah_secret_key,
+            dojah_timeout_seconds=dojah_timeout_seconds,
+            dojah_liveness_threshold=dojah_liveness_threshold,
+        )
+        return LiveDojahKycProvider(settings)
+    raise ValueError(f"Unsupported KYC provider: {kyc_provider}")
+
+
+def get_kyc_provider(settings: Settings = Depends(get_settings)) -> KycProvider:
+    """Return the configured KycProvider instance."""
+    return _cached_kyc_provider(
+        settings.app_env,
+        settings.kyc_provider,
+        settings.dojah_mode,
+        settings.dojah_base_url,
+        settings.dojah_app_id,
+        settings.dojah_secret_key,
+        settings.dojah_timeout_seconds,
+        settings.dojah_liveness_threshold,
+    )

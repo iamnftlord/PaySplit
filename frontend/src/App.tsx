@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DashboardPage } from "./pages/DashboardPage";
+import { KycApprovedPage } from "./pages/KycApprovedPage";
 import { KycPage } from "./pages/KycPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -84,6 +85,14 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <KycPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/kyc/approved"
+            element={
+              <RequireVerifiedAuth>
+                <KycApprovedPage />
               </RequireVerifiedAuth>
             }
           />

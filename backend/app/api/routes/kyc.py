@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hmac
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -13,7 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.database import get_db
 from app.models.kyc_record import KycRecord
 from app.models.user import User
-from app.providers import KycProvider, get_kyc_provider
+from app.providers import KycProvider, get_kyc_provider, verify_dojah_webhook_signature
 from app.schemas.kyc import (
     KycEligibilityResponse,
     KycIdentityCodeVerifyRequest,
@@ -47,10 +47,15 @@ router = APIRouter(prefix="/kyc", tags=["kyc"])
 def get_kyc_status(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_verified_email),
+    settings: Settings = Depends(get_settings),
 ) -> KycStatusResponse:
     """Return the user's current KYC status, masked identifier, and next step."""
     record = get_or_none_kyc_record(db, current_user)
-    return build_kyc_status_response(current_user, record)
+    return build_kyc_status_response(
+        current_user,
+        record,
+        active_provider=settings.kyc_provider,
+    )
 
 
 @router.post(
@@ -145,6 +150,7 @@ def submit_liveness(
             db,
             user=current_user,
             selfie_token=payload.selfie_token,
+            image_base64=payload.image_base64,
             simulated_outcome=payload.simulated_outcome,
             settings=settings,
             kyc_provider=kyc_provider,
@@ -208,11 +214,16 @@ def sync_liveness(
     response_model=KycStatusResponse,
     status_code=status.HTTP_200_OK,
 )
-def receive_kyc_provider_webhook(
+async def receive_kyc_provider_webhook(
+    request: Request,
     payload: KycProviderWebhookPayload,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     x_webhook_signature: str | None = Header(default=None, alias="X-Webhook-Signature"),
+    x_dojah_signature: str | None = Header(default=None, alias="x-dojah-signature"),
+    x_dojah_signature_v2: str | None = Header(
+        default=None, alias="x-dojah-signature-v2"
+    ),
 ) -> KycStatusResponse:
     """Process an inbound KYC provider webhook via PaySplit's status mapping layer."""
     if settings.is_production and settings.kyc_provider == "mock":
@@ -221,7 +232,21 @@ def receive_kyc_provider_webhook(
             detail="Not found.",
         )
 
-    if settings.mock_webhook_secret:
+    if settings.kyc_provider == "dojah" and settings.dojah_mode in {"sandbox", "live"}:
+        if settings.dojah_webhook_secret or settings.dojah_secret_key:
+            raw_body = await request.body()
+            if not verify_dojah_webhook_signature(
+                raw_body=raw_body,
+                x_dojah_signature=x_dojah_signature,
+                x_dojah_signature_v2=x_dojah_signature_v2,
+                webhook_secret=settings.dojah_webhook_secret,
+                secret_key=settings.dojah_secret_key,
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Invalid Dojah webhook signature.",
+                )
+    elif settings.mock_webhook_secret:
         if not x_webhook_signature or not hmac.compare_digest(
             x_webhook_signature.strip(), settings.mock_webhook_secret
         ):

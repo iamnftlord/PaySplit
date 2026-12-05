@@ -20,6 +20,8 @@ _VALID_APP_ENVS = frozenset({"development", "test", "staging", "production"})
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_EMAIL_PROVIDERS = frozenset({"auto", "console", "smtp", "termii"})
 _VALID_TERMII_MODES = frozenset({"mock", "live"})
+_VALID_KYC_PROVIDERS = frozenset({"mock", "dojah"})
+_VALID_DOJAH_MODES = frozenset({"mock", "sandbox", "live"})
 _DEFAULT_DEV_JWT_SECRET = "dev-only-insecure-secret-change-me-32bytes"
 
 
@@ -52,7 +54,12 @@ def _optional_str(name: str) -> str | None:
     if raw is None:
         return None
     cleaned = raw.strip()
-    return cleaned or None
+    if not cleaned:
+        return None
+    # Treat unedited <placeholder> tokens from sample configs as unset.
+    if cleaned.startswith("<") and cleaned.endswith(">"):
+        return None
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -90,6 +97,13 @@ class Settings:
     termii_email_configuration_id: str = "mock-email-config-id"
     termii_sender_id: str = "PaySplit"
     termii_timeout_seconds: int = 10
+    dojah_mode: str = "sandbox"
+    dojah_base_url: str = "https://sandbox.dojah.io"
+    dojah_app_id: str | None = None
+    dojah_secret_key: str | None = None
+    dojah_webhook_secret: str | None = None
+    dojah_timeout_seconds: int = 15
+    dojah_liveness_threshold: float = 50.0
 
     def __post_init__(self) -> None:
         if self.app_env not in _VALID_APP_ENVS:
@@ -142,6 +156,25 @@ class Settings:
         if self.is_production and self.resolved_email_provider == "termii":
             if self.termii_mode != "live":
                 raise ValueError("Mock Termii provider cannot be used in production.")
+        if self.kyc_provider not in _VALID_KYC_PROVIDERS:
+            raise ValueError(
+                f"KYC_PROVIDER must be one of {sorted(_VALID_KYC_PROVIDERS)}, "
+                f"got {self.kyc_provider!r}"
+            )
+        if self.dojah_mode not in _VALID_DOJAH_MODES:
+            raise ValueError(
+                f"DOJAH_MODE must be one of {sorted(_VALID_DOJAH_MODES)}, "
+                f"got {self.dojah_mode!r}"
+            )
+        if (self.is_production or self.dojah_mode == "live") and self.kyc_provider == "dojah":
+            if self.dojah_mode in {"sandbox", "live"} and (
+                not self.dojah_app_id or not self.dojah_secret_key
+            ):
+                raise ValueError(
+                    f"DOJAH_APP_ID and DOJAH_SECRET_KEY are required when DOJAH_MODE={self.dojah_mode!r}."
+                )
+        if self.is_production and self.kyc_provider == "dojah" and self.dojah_mode == "mock":
+            raise ValueError("Mock Dojah KYC mode cannot be used in production.")
 
     @property
     def resolved_email_provider(self) -> str:
@@ -166,6 +199,23 @@ def get_settings() -> Settings:
 
     smtp_username = _optional_str("SMTP_USERNAME")
     default_from = smtp_username or "noreply@paysplit.local"
+
+    termii_sender_id = (
+        os.getenv("TERMII_SENDER_ID", "PaySplit").strip() or "PaySplit"
+    )
+    dojah_mode = os.getenv("DOJAH_MODE", "sandbox").strip().lower()
+    default_dojah_url = (
+        "https://api.dojah.io"
+        if dojah_mode == "live"
+        else "https://sandbox.dojah.io"
+    )
+    raw_dojah_threshold = os.getenv("DOJAH_LIVENESS_THRESHOLD", "50.0").strip()
+    try:
+        dojah_liveness_threshold = float(raw_dojah_threshold)
+    except ValueError as exc:
+        raise ValueError(
+            f"DOJAH_LIVENESS_THRESHOLD must be a number, got {raw_dojah_threshold!r}"
+        ) from exc
 
     return Settings(
         app_env=os.getenv("APP_ENV", "development").strip().lower(),
@@ -216,7 +266,15 @@ def get_settings() -> Settings:
         termii_email_configuration_id=os.getenv(
             "TERMII_EMAIL_CONFIGURATION_ID", "mock-email-config-id"
         ).strip(),
-        termii_sender_id=os.getenv("TERMII_SENDER_ID", "PaySplit").strip()
-        or "PaySplit",
+        termii_sender_id=termii_sender_id,
         termii_timeout_seconds=_parse_positive_int("TERMII_TIMEOUT_SECONDS", 10),
+        dojah_mode=dojah_mode,
+        dojah_base_url=os.getenv("DOJAH_BASE_URL", default_dojah_url)
+        .strip()
+        .rstrip("/"),
+        dojah_app_id=_optional_str("DOJAH_APP_ID"),
+        dojah_secret_key=_optional_str("DOJAH_SECRET_KEY"),
+        dojah_webhook_secret=_optional_str("DOJAH_WEBHOOK_SECRET"),
+        dojah_timeout_seconds=_parse_positive_int("DOJAH_TIMEOUT_SECONDS", 15),
+        dojah_liveness_threshold=dojah_liveness_threshold,
     )

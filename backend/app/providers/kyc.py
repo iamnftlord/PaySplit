@@ -107,6 +107,7 @@ class ProviderLivenessSubmission:
     country: str
     identity_reference: str | None
     selfie_token: str | None = None
+    image_base64: str | None = None
     simulated_outcome: str | None = None
 
 

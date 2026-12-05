@@ -56,6 +56,7 @@ class KycLivenessSubmitRequest(BaseModel):
     """Payload to submit biometric liveness verification."""
 
     selfie_token: str | None = Field(default=None, max_length=255)
+    image_base64: str | None = Field(default=None, max_length=6_000_000)
     simulated_outcome: Literal[
         "approved",
         "action_required",

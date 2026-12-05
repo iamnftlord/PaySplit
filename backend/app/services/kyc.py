@@ -19,7 +19,7 @@ from app.core.security import (
 )
 from app.models.kyc_record import KycRecord
 from app.models.user import User
-from app.providers.exceptions import ProviderError
+from app.providers.exceptions import ProviderError, ProviderValidationError
 from app.providers.kyc import (
     KycProvider,
     PaySplitKycStatus,
@@ -47,6 +47,12 @@ class KycProviderFailureError(Exception):
     """Raised when the upstream KYC provider fails or is unavailable."""
 
 
+def _is_mock_kyc_simulation_allowed(settings: Settings) -> bool:
+    if settings.is_production:
+        return False
+    return settings.kyc_provider == "mock" or (
+        settings.kyc_provider == "dojah" and settings.dojah_mode == "mock"
+    )
 def _as_utc(dt: datetime) -> datetime:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=UTC)
@@ -127,6 +133,7 @@ def build_kyc_status_response(
     record: KycRecord | None,
     *,
     dev_verification_code: str | None = None,
+    active_provider: str = "mock",
 ) -> KycStatusResponse:
     """Serialize safe KYC status and next-step guidance for the user."""
     jurisdiction = _build_jurisdiction_summary(user.country)
@@ -142,6 +149,7 @@ def build_kyc_status_response(
             status="not_started",
             country=user.country,
             jurisdiction=jurisdiction,
+            provider=active_provider,
             next_action=next_action,
             restricted_actions_unlocked=False,
             can_retry_identity=bool(user.profile_completed and jurisdiction and jurisdiction.enabled),
@@ -300,7 +308,7 @@ def submit_kyc_identity(
             record.masked_identifier,
             otp,
         )
-        if not settings.is_production and settings.kyc_provider == "mock":
+        if _is_mock_kyc_simulation_allowed(settings):
             dev_code = otp
     elif provider_result.passed:
         record.identity_status = "passed"
@@ -392,6 +400,7 @@ def submit_kyc_liveness(
     *,
     user: User,
     selfie_token: str | None,
+    image_base64: str | None,
     simulated_outcome: str,
     settings: Settings,
     kyc_provider: KycProvider,
@@ -409,9 +418,7 @@ def submit_kyc_liveness(
         raise KycVerificationError("Your KYC is already approved.")
 
     effective_outcome = (
-        simulated_outcome
-        if (not settings.is_production and settings.kyc_provider == "mock")
-        else None
+        simulated_outcome if _is_mock_kyc_simulation_allowed(settings) else None
     )
 
     try:
@@ -421,9 +428,12 @@ def submit_kyc_liveness(
                 country=user.country,
                 identity_reference=record.provider_reference,
                 selfie_token=selfie_token,
+                image_base64=image_base64,
                 simulated_outcome=effective_outcome,
             )
         )
+    except ProviderValidationError as exc:
+        raise KycPreconditionError(str(exc)) from exc
     except ProviderError as exc:
         raise KycProviderFailureError(str(exc)) from exc
 
@@ -510,11 +520,7 @@ def sync_kyc_liveness_result(
         raise KycPreconditionError("No biometric liveness submission found.")
 
     effective_outcome = record.liveness_simulated_outcome
-    if (
-        override_outcome is not None
-        and not settings.is_production
-        and settings.kyc_provider == "mock"
-    ):
+    if override_outcome is not None and _is_mock_kyc_simulation_allowed(settings):
         effective_outcome = override_outcome
         record.liveness_simulated_outcome = override_outcome
 

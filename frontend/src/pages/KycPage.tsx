@@ -357,6 +357,13 @@ export function KycPage() {
     if (token) {
       fetchKycStatus(token, controller.signal)
         .then((status) => {
+          if (status.status === "approved") {
+            navigate("/kyc/approved", {
+              replace: true,
+              state: { idType: status.id_type },
+            });
+            return;
+          }
           setKycStatus(status);
           if (status.id_type) {
             setIdType(status.id_type);
@@ -381,7 +388,7 @@ export function KycPage() {
       controller.abort();
       stopCameraStream();
     };
-  }, [token, user?.profile_completed, stopCameraStream]);
+  }, [token, user?.profile_completed, navigate, stopCameraStream]);
 
   // Automatically request camera when entering Biometrics Liveness (if not pending/approved).
   useEffect(() => {
@@ -613,6 +620,7 @@ export function KycPage() {
     try {
       const result = await submitKycLiveness(token, {
         selfie_token: `selfie_${Date.now()}`,
+        image_base64: snapshotDataUrl ?? undefined,
         simulated_outcome: simulatedOutcome,
       });
       if (snapshotDataUrl) {
@@ -621,6 +629,12 @@ export function KycPage() {
       stopCameraStream();
       setCameraState("idle");
       setKycStatus(result);
+      if (result.status === "approved") {
+        navigate("/kyc/approved", {
+          replace: true,
+          state: { idType: result.id_type },
+        });
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -643,6 +657,12 @@ export function KycPage() {
     try {
       const result = await syncKycLiveness(token, simulatedOutcome);
       setKycStatus(result);
+      if (result.status === "approved") {
+        navigate("/kyc/approved", {
+          replace: true,
+          state: { idType: result.id_type },
+        });
+      }
     } catch (err) {
       setError(
         err instanceof ApiError
@@ -1314,6 +1334,14 @@ export function KycPage() {
                                   ? "Dial *565*0# on your registered mobile number to check BVN. Your identifier is strictly encrypted and transmitted via secure TLS to the approved verification provider. It is never logged in plaintext."
                                   : "Dial *346# on your registered mobile number to check NIN. Your identifier is strictly encrypted and transmitted via secure TLS to the approved verification provider. It is never logged in plaintext."}
                               </p>
+                              {kycStatus?.provider === "dojah" && (
+                                <p className="mt-2 mb-0 text-[11.5px] text-[#026AA2]">
+                                  Dojah sandbox test {idType.toUpperCase()}:{" "}
+                                  <span className="font-medium">
+                                    {idType === "bvn" ? "22222222222" : "70123456789"}
+                                  </span>
+                                </p>
+                              )}
                             </div>
                           ) : (
                             <div className="mt-3.5">

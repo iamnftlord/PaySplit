@@ -93,6 +93,7 @@ export function submitKycLiveness(
   token: string,
   payload: {
     selfie_token?: string;
+    image_base64?: string;
     simulated_outcome?: SimulatedLivenessOutcome;
   }
 ): Promise<KycStatusResponse> {
