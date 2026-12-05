@@ -18,6 +18,7 @@ from app.schemas.auth import (
     ResendVerificationRequest,
     UserPublic,
     VerifyEmailRequest,
+    VerifyEmailResponse,
 )
 from app.services.auth import (
     InvalidCredentialsError,
@@ -61,17 +62,17 @@ def register(
 
 @router.post(
     "/verify-email",
-    response_model=MessageResponse,
+    response_model=VerifyEmailResponse,
     status_code=status.HTTP_200_OK,
 )
 def verify_email(
     payload: VerifyEmailRequest,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> MessageResponse:
-    """Verify a user's email address with a valid, unexpired 6-digit code."""
+) -> VerifyEmailResponse:
+    """Verify a user's email address with a valid 6-digit code and issue a session token."""
     try:
-        verify_email_code(
+        user, token, expires_in = verify_email_code(
             db,
             email=payload.email,
             code=payload.code,
@@ -83,7 +84,12 @@ def verify_email(
             detail=str(exc),
         ) from exc
 
-    return MessageResponse(message="Email verified successfully. You can now sign in.")
+    return VerifyEmailResponse(
+        message="Email verified successfully. Welcome to PaySplit.",
+        access_token=token,
+        expires_in=expires_in,
+        user=UserPublic.model_validate(user),
+    )
 
 
 @router.post(

@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import forbiddenLogo from "../assets/forbidden.svg";
-import landingPageBg from "../assets/Landing Page.png";
+import { LandingBackdrop } from "./LandingBackdrop";
 
 interface AuthModalLayoutProps {
   title: string;
@@ -15,18 +15,8 @@ export function AuthModalLayout({
   children,
 }: AuthModalLayoutProps) {
   return (
-    <main className="relative min-h-screen w-full overflow-x-hidden font-sans">
-      <div aria-hidden="true" className="fixed inset-0 z-0 select-none">
-        <img
-          src={landingPageBg}
-          alt=""
-          className="h-full w-full object-cover object-center"
-        />
-        <div className="absolute inset-0 bg-black/50 backdrop-blur-[2px]" />
-      </div>
-
-      <div className="relative z-10 flex min-h-screen w-full items-center justify-center px-3.5 py-6 sm:px-6 sm:py-10">
-        <section className="relative w-full max-w-[460px] rounded-[20px] border border-[#F2F4F7] bg-[#FFFFFF] px-5 pt-7 pb-6 shadow-[0_24px_60px_rgba(0,0,0,0.45)] sm:rounded-[24px] sm:px-9 sm:pt-9 sm:pb-7">
+    <LandingBackdrop>
+      <section className="relative w-full max-w-[460px] rounded-[20px] border border-[#F2F4F7] bg-[#FFFFFF] px-5 pt-7 pb-6 shadow-[0_24px_60px_rgba(0,0,0,0.45)] sm:rounded-[24px] sm:px-9 sm:pt-9 sm:pb-7">
           <Link
             to="/"
             aria-label="Close and return home"
@@ -60,9 +50,8 @@ export function AuthModalLayout({
             <p className="mt-1.5 mb-0 text-[14px] text-[#475467]">{subtitle}</p>
           </header>
 
-          {children}
-        </section>
-      </div>
-    </main>
+        {children}
+      </section>
+    </LandingBackdrop>
   );
 }

@@ -6,6 +6,10 @@ export interface UserPublic {
   last_name: string;
   email: string;
   email_verified: boolean;
+  country: string | null;
+  phone_number: string | null;
+  profile_completed: boolean;
+  profile_completed_at: string | null;
   created_at: string;
 }
 
@@ -38,6 +42,10 @@ export interface LoginResponse {
   user: UserPublic;
 }
 
+export interface VerifyEmailResponse extends LoginResponse {
+  message: string;
+}
+
 export function registerUser(payload: RegisterPayload): Promise<MessageResponse> {
   return apiRequest<MessageResponse>("/auth/register", {
     method: "POST",
@@ -45,8 +53,8 @@ export function registerUser(payload: RegisterPayload): Promise<MessageResponse>
   });
 }
 
-export function verifyEmail(payload: VerifyEmailPayload): Promise<MessageResponse> {
-  return apiRequest<MessageResponse>("/auth/verify-email", {
+export function verifyEmail(payload: VerifyEmailPayload): Promise<VerifyEmailResponse> {
+  return apiRequest<VerifyEmailResponse>("/auth/verify-email", {
     method: "POST",
     body: JSON.stringify(payload),
   });

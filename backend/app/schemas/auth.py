@@ -110,6 +110,10 @@ class UserPublic(BaseModel):
     last_name: str
     email: str
     email_verified: bool
+    country: str | None = None
+    phone_number: str | None = None
+    profile_completed: bool = False
+    profile_completed_at: datetime | None = None
     created_at: datetime
 
 
@@ -126,6 +130,12 @@ class LoginResponse(BaseModel):
     token_type: Literal["bearer"] = "bearer"
     expires_in: int
     user: UserPublic
+
+
+class VerifyEmailResponse(LoginResponse):
+    """Email verification response issuing an active session for immediate onboarding."""
+
+    message: str
 
 
 class OnboardingStatusResponse(BaseModel):

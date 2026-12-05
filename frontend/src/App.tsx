@@ -2,19 +2,24 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DashboardPage } from "./pages/DashboardPage";
+import { KycPage } from "./pages/KycPage";
 import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
+import { ProfileSetupPage } from "./pages/ProfileSetupPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+import { WelcomePage } from "./pages/WelcomePage";
 
 function RequireVerifiedAuth({ children }: { children: ReactNode }) {
   const { token, user, initializing } = useAuth();
 
   if (initializing) {
     return (
-      <main className="container">
-        <section className="card auth-card">
-          <p className="subtitle">Loading session...</p>
+      <main className="flex min-h-screen items-center justify-center bg-[#F8FAFC] px-4 font-sans">
+        <section className="w-full max-w-[400px] rounded-[20px] border border-[#EAECF0] bg-[#FFFFFF] p-6 text-center shadow-xs">
+          <p className="m-0 text-[14px] font-medium text-[#475467]">
+            Loading your PaySplit session...
+          </p>
         </section>
       </main>
     );
@@ -58,6 +63,30 @@ export default function App() {
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/welcome"
+            element={
+              <RequireVerifiedAuth>
+                <WelcomePage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/profile-setup"
+            element={
+              <RequireVerifiedAuth>
+                <ProfileSetupPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/kyc"
+            element={
+              <RequireVerifiedAuth>
+                <KycPage />
+              </RequireVerifiedAuth>
+            }
+          />
           <Route
             path="/dashboard"
             element={

@@ -51,6 +51,16 @@ def test_full_register_verify_login_and_protected_route_flow(
         json={"email": "ADA@example.com", "code": sent.code},
     )
     assert verify_res.status_code == 200
+    verify_body = verify_res.json()
+    assert verify_body["token_type"] == "bearer"
+    assert verify_body["expires_in"] > 0
+    assert verify_body["user"]["first_name"] == "Ada"
+    assert verify_body["user"]["email"] == "ada@example.com"
+    assert verify_body["user"]["email_verified"] is True
+
+    # Token issued on email verification immediately grants access to verified routes.
+    verify_headers = {"Authorization": f"Bearer {verify_body['access_token']}"}
+    assert client.get("/profile/onboarding-status", headers=verify_headers).status_code == 200
 
     # Code cannot be reused once verified.
     reuse_res = client.post(

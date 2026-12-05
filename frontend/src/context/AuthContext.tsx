@@ -16,6 +16,7 @@ interface AuthContextValue {
   user: UserPublic | null;
   initializing: boolean;
   setSession: (session: LoginResponse) => void;
+  updateUser: (user: UserPublic) => void;
   clearSession: () => void;
 }
 
@@ -40,6 +41,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.localStorage.setItem(TOKEN_STORAGE_KEY, session.access_token);
     setToken(session.access_token);
     setUser(session.user);
+  }, []);
+
+  const updateUser = useCallback((nextUser: UserPublic) => {
+    setUser(nextUser);
   }, []);
 
   useEffect(() => {
@@ -72,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ token, user, initializing, setSession, clearSession }}
+      value={{ token, user, initializing, setSession, updateUser, clearSession }}
     >
       {children}
     </AuthContext.Provider>

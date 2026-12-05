@@ -138,8 +138,8 @@ def verify_email_code(
     email: str,
     code: str,
     settings: Settings,
-) -> None:
-    """Verify a 6-digit code for the given email; fails on invalid/expired/used codes."""
+) -> tuple[User, str, int]:
+    """Verify a 6-digit code and return (user, access_token, expires_in_seconds)."""
     now = datetime.now(UTC)
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
@@ -194,6 +194,10 @@ def verify_email_code(
         .values(used_at=now)
     )
     db.commit()
+    db.refresh(user)
+
+    token, expires_in = create_access_token(user.id, settings)
+    return user, token, expires_in
 
 
 def resend_verification_code(

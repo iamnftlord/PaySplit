@@ -10,6 +10,7 @@ import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { resendVerification, verifyEmail } from "../api/auth";
 import { ApiError } from "../api/client";
 import { AuthModalLayout } from "../components/AuthModalLayout";
+import { useAuth } from "../context/AuthContext";
 
 interface VerifyLocationState {
   email?: string;
@@ -21,6 +22,7 @@ const CODE_LENGTH = 6;
 export function VerifyEmailPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const { setSession } = useAuth();
   const [searchParams] = useSearchParams();
   const state = (location.state as VerifyLocationState | null) ?? null;
 
@@ -147,12 +149,8 @@ export function VerifyEmailPage() {
         email: normalizedEmail,
         code,
       });
-      navigate("/login", {
-        state: {
-          email: normalizedEmail,
-          notice: result.message,
-        },
-      });
+      setSession(result);
+      navigate("/welcome", { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Verification failed.");
     } finally {
