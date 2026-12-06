@@ -14,6 +14,7 @@ from app.models.beneficiary import (
     Beneficiary,
 )
 from app.models.ledger import LedgerTransaction
+from app.models.split_rule import SplitRule
 from app.models.user import User
 from app.providers import (
     AccountLookupRequest,
@@ -28,11 +29,13 @@ from app.schemas.beneficiary import (
     BankListResponse,
     BankOption,
     BeneficiaryDetailResponse,
+    BeneficiaryLinkedRuleSummary,
     BeneficiaryListResponse,
     BeneficiaryLookupResponse,
     BeneficiaryRead,
     BeneficiaryTransferItem,
 )
+from app.schemas.split_rule import format_percentage_from_bps
 from app.services.ledger import format_kobo_as_ngn
 
 
@@ -312,9 +315,38 @@ def get_beneficiary_detail(
     transfers, transfer_count = _fetch_beneficiary_transfers(
         db, user_id=user.id, beneficiary_id=beneficiary.id
     )
+    linked_rule_row = db.scalar(
+        select(SplitRule).where(
+            SplitRule.beneficiary_id == beneficiary.id,
+            SplitRule.is_deleted.is_(False),
+        )
+    )
+    linked_rule = None
+    if linked_rule_row is not None:
+        method_val = linked_rule_row.method
+        api_val = (
+            linked_rule_row.value
+            if method_val == "fixed"
+            else format_percentage_from_bps(linked_rule_row.value)
+        )
+        formatted_alloc = (
+            format_kobo_as_ngn(linked_rule_row.value)
+            if method_val == "fixed"
+            else f"{api_val}%"
+        )
+        linked_rule = BeneficiaryLinkedRuleSummary(
+            id=linked_rule_row.id,
+            name=linked_rule_row.name,
+            method=method_val,  # type: ignore[arg-type]
+            value=api_val,
+            formatted_allocation=formatted_alloc,
+            priority=linked_rule_row.priority,
+            status=linked_rule_row.status,
+        )
+
     return BeneficiaryDetailResponse(
         beneficiary=_serialize_beneficiary(beneficiary),
-        linked_rule=None,  # Populated once Phase 8 split_rules table is added
+        linked_rule=linked_rule,
         recent_transfers=transfers,
         transfer_count=transfer_count,
     )

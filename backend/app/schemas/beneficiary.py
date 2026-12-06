@@ -212,12 +212,13 @@ class BeneficiaryUpdateRequest(BaseModel):
 
 
 class BeneficiaryLinkedRuleSummary(BaseModel):
-    """Future-compatible linked split rule summary (populated once Phase 8 lands)."""
+    """Linked split rule summary for this Beneficiary."""
 
     id: uuid.UUID
     name: str
     method: Literal["fixed", "percentage"]
-    value: int
+    value: int | float
+    formatted_allocation: str | None = None
     priority: int
     status: str
 

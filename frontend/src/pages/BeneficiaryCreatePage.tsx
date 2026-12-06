@@ -145,12 +145,14 @@ export function BeneficiaryCreatePage() {
       });
 
       if (mode === "save_and_rule") {
-        navigate(`/beneficiaries/${detail.beneficiary.id}`, {
-          state: {
-            createRuleRequested: true,
-            notice: `Beneficiary "${detail.beneficiary.name}" saved! Automated split-rule creation opens in Phase 8 — this recipient will be preselected.`,
-          },
-        });
+        navigate(
+          `/split-rules/new?destinationType=beneficiary&destinationId=${encodeURIComponent(detail.beneficiary.id)}`,
+          {
+            state: {
+              notice: `Beneficiary "${detail.beneficiary.name}" saved! Configure its automatic split rule below.`,
+            },
+          }
+        );
       } else {
         navigate("/beneficiaries", {
           state: {

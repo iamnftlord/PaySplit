@@ -57,7 +57,7 @@ const TOP_TABS = [
   { label: "Wallets", to: "/wallets" },
   { label: "Beneficiaries", to: "/beneficiaries" },
   { label: "Transactions", to: null },
-  { label: "Split Rules", to: null },
+  { label: "Split Rules", to: "/split-rules" },
 ] as const;
 
 export function AppTopNav({

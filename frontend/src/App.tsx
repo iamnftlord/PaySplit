@@ -12,6 +12,9 @@ import { LoginPage } from "./pages/LoginPage";
 import { ProfileSetupPage } from "./pages/ProfileSetupPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SalaryAccountPage } from "./pages/SalaryAccountPage";
+import { SplitRuleDetailPage } from "./pages/SplitRuleDetailPage";
+import { SplitRuleFormPage } from "./pages/SplitRuleFormPage";
+import { SplitRulesPage } from "./pages/SplitRulesPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { WalletCreatePage } from "./pages/WalletCreatePage";
 import { WalletDetailPage } from "./pages/WalletDetailPage";
@@ -164,6 +167,38 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <BeneficiaryDetailPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/split-rules"
+            element={
+              <RequireVerifiedAuth>
+                <SplitRulesPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/split-rules/new"
+            element={
+              <RequireVerifiedAuth>
+                <SplitRuleFormPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/split-rules/:ruleId"
+            element={
+              <RequireVerifiedAuth>
+                <SplitRuleDetailPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/split-rules/:ruleId/edit"
+            element={
+              <RequireVerifiedAuth>
+                <SplitRuleFormPage />
               </RequireVerifiedAuth>
             }
           />

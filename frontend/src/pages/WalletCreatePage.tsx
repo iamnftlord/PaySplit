@@ -53,12 +53,14 @@ export function WalletCreatePage() {
       });
 
       if (mode === "save_and_rule") {
-        navigate(`/wallets/${detail.wallet.id}`, {
-          state: {
-            createRuleRequested: true,
-            notice: `Wallet "${detail.wallet.name}" saved! Automated split-rule configuration opens in Phase 8 — this wallet is ready to be preselected as your destination.`,
-          },
-        });
+        navigate(
+          `/split-rules/new?destinationType=wallet&destinationId=${encodeURIComponent(detail.wallet.id)}`,
+          {
+            state: {
+              notice: `Wallet "${detail.wallet.name}" saved! Configure its automatic split rule below.`,
+            },
+          }
+        );
       } else {
         navigate("/wallets", {
           state: {

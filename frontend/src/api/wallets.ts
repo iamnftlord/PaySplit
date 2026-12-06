@@ -26,6 +26,7 @@ export interface WalletLinkedRuleSummary {
   name: string;
   method: "fixed" | "percentage";
   value: number;
+  formatted_allocation?: string | null;
   priority: number;
   status: string;
 }

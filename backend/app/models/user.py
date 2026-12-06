@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from app.models.kyc_record import KycRecord
     from app.models.ledger import LedgerAccount, LedgerTransaction
     from app.models.salary import IncomingPayment, SalaryAccount
+    from app.models.split_rule import SplitRule
     from app.models.wallet import Wallet
 
 
@@ -90,6 +91,10 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     beneficiaries: Mapped[list["Beneficiary"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    split_rules: Mapped[list["SplitRule"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

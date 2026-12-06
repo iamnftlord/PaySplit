@@ -857,11 +857,7 @@ export function DashboardPage() {
               walletsAllocatedKobo={0}
               beneficiariesAllocatedKobo={0}
               hideBalances={hideBalances}
-              onSeeRules={() =>
-                setBannerMessage(
-                  "Automated Split Rules configuration unlocks in Phase 8."
-                )
-              }
+              onSeeRules={() => navigate("/split-rules")}
             />
 
             {/* Wallets card */}

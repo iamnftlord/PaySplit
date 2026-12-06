@@ -577,14 +577,33 @@ export function BeneficiaryDetailPage() {
                   Linked Split Rule
                 </h2>
                 {detail?.linked_rule ? (
-                  <div className="mt-4 rounded-[14px] border border-[#EAECF0] bg-[#F8FAFC] p-4">
-                    <p className="m-0 text-[14px] font-semibold text-[#101828]">
-                      {detail.linked_rule.name}
-                    </p>
-                    <p className="mt-1 mb-0 text-[13px] text-[#475467]">
-                      Status: {detail.linked_rule.status} • Priority{" "}
-                      {detail.linked_rule.priority}
-                    </p>
+                  <div className="mt-4 space-y-3 rounded-[14px] border border-[#EAECF0] bg-[#F8FAFC] p-4">
+                    <div>
+                      <p className="m-0 text-[14px] font-semibold text-[#101828]">
+                        {detail.linked_rule.name}
+                      </p>
+                      <p className="mt-1 mb-0 text-[13px] text-[#475467]">
+                        {detail.linked_rule.formatted_allocation ?? detail.linked_rule.method} •
+                        Priority {detail.linked_rule.priority} •{" "}
+                        <span className="capitalize">{detail.linked_rule.status}</span>
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/split-rules/${detail.linked_rule!.id}/edit`)}
+                        className="h-[36px] cursor-pointer rounded-[10px] border border-[#D0D5DD] bg-[#FFFFFF] px-3 text-[12.5px] font-medium text-[#344054] hover:bg-[#F9FAFB]"
+                      >
+                        Reconfigure Rule
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/split-rules/${detail.linked_rule!.id}`)}
+                        className="h-[36px] cursor-pointer rounded-[10px] border-0 bg-transparent px-2 text-[12.5px] font-medium text-[#249AF3] hover:underline"
+                      >
+                        Review →
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="mt-4 rounded-[14px] border border-dashed border-[#D0D5DD] bg-[#F9FAFB] p-4">
@@ -592,9 +611,19 @@ export function BeneficiaryDetailPage() {
                       No split rule linked yet
                     </p>
                     <p className="mt-1.5 mb-0 text-[12.5px] leading-relaxed text-[#667085]">
-                      Each beneficiary supports one automatic salary split rule. Split rules
-                      configuration unlocks in Phase 8.
+                      Each beneficiary supports one automatic salary split rule.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(
+                          `/split-rules/new?destinationType=beneficiary&destinationId=${encodeURIComponent(beneficiary.id)}`
+                        )
+                      }
+                      className="mt-3 h-[36px] cursor-pointer rounded-[10px] border-0 bg-[#249AF3] px-3.5 text-[12.5px] font-medium text-[#FFFFFF] hover:bg-[#1A8CE3]"
+                    >
+                      + Create Split Rule
+                    </button>
                   </div>
                 )}
               </section>

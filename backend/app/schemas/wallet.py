@@ -118,12 +118,13 @@ class WalletUpdateRequest(BaseModel):
 
 
 class WalletLinkedRuleSummary(BaseModel):
-    """Future-compatible linked split rule summary (populated once Phase 8 lands)."""
+    """Linked split rule summary for this Wallet."""
 
     id: uuid.UUID
     name: str
     method: Literal["fixed", "percentage"]
-    value: int
+    value: int | float
+    formatted_allocation: str | None = None
     priority: int
     status: str
 
