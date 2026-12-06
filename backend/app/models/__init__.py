@@ -1,5 +1,6 @@
 """SQLAlchemy ORM models package."""
 
+from app.models.beneficiary import Beneficiary
 from app.models.email_verification import EmailVerification
 from app.models.kyc_record import KycRecord
 from app.models.ledger import LedgerAccount, LedgerEntry, LedgerTransaction
@@ -8,6 +9,7 @@ from app.models.user import User
 from app.models.wallet import Wallet
 
 __all__ = [
+    "Beneficiary",
     "EmailVerification",
     "IncomingPayment",
     "KycRecord",

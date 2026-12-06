@@ -5,7 +5,14 @@ import { useAuth } from "../context/AuthContext";
 import { ProfileOverlayModal } from "./ProfileOverlayModal";
 
 interface AppTopNavProps {
-  activeTab?: "Dashboard" | "Wallets" | "Transactions" | "Destination" | "My Wallet" | "Split Rules";
+  activeTab?:
+    | "Dashboard"
+    | "Wallets"
+    | "Beneficiaries"
+    | "Transactions"
+    | "Destination"
+    | "My Wallet"
+    | "Split Rules";
   profileAccount?: SalaryAccountRead | null;
   kycUnlocked?: boolean;
 }
@@ -48,8 +55,8 @@ function PaySplitWordmark() {
 const TOP_TABS = [
   { label: "Dashboard", to: "/dashboard" },
   { label: "Wallets", to: "/wallets" },
+  { label: "Beneficiaries", to: "/beneficiaries" },
   { label: "Transactions", to: null },
-  { label: "Destination", to: null },
   { label: "Split Rules", to: null },
 ] as const;
 

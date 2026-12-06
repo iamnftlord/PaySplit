@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { DashboardPage } from "./pages/DashboardPage";
+import { BeneficiariesPage } from "./pages/BeneficiariesPage";
+import { BeneficiaryCreatePage } from "./pages/BeneficiaryCreatePage";
+import { BeneficiaryDetailPage } from "./pages/BeneficiaryDetailPage";
 import { KycApprovedPage } from "./pages/KycApprovedPage";
 import { KycPage } from "./pages/KycPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -137,6 +140,30 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <WalletDetailPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/beneficiaries"
+            element={
+              <RequireVerifiedAuth>
+                <BeneficiariesPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/beneficiaries/new"
+            element={
+              <RequireVerifiedAuth>
+                <BeneficiaryCreatePage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/beneficiaries/:beneficiaryId"
+            element={
+              <RequireVerifiedAuth>
+                <BeneficiaryDetailPage />
               </RequireVerifiedAuth>
             }
           />

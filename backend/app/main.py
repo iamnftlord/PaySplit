@@ -13,6 +13,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.routes.auth import router as auth_router
+from app.api.routes.beneficiaries import banks_router
+from app.api.routes.beneficiaries import router as beneficiaries_router
 from app.api.routes.kyc import router as kyc_router
 from app.api.routes.mock_termii import router as mock_termii_router
 from app.api.routes.profile import router as profile_router
@@ -131,6 +133,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(salary_router)
     application.include_router(payment_webhooks_router)
     application.include_router(wallets_router)
+    application.include_router(banks_router)
+    application.include_router(beneficiaries_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 

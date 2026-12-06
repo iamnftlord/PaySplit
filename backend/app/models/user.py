@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
 if TYPE_CHECKING:
+    from app.models.beneficiary import Beneficiary
     from app.models.email_verification import EmailVerification
     from app.models.kyc_record import KycRecord
     from app.models.ledger import LedgerAccount, LedgerTransaction
@@ -85,6 +86,10 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     wallets: Mapped[list["Wallet"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    beneficiaries: Mapped[list["Beneficiary"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

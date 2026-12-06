@@ -142,6 +142,8 @@ export default defineConfig({
       "/kyc": createApiProxy(true),
       "/salary-account": createApiProxy(true),
       "/wallets": createApiProxy(true),
+      "/banks": createApiProxy(),
+      "/beneficiaries": createApiProxy(true),
       "/webhooks": createApiProxy(),
     },
   },
