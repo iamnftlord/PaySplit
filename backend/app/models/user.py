@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, DateTime, String, Uuid, func
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -12,12 +12,20 @@ from app.core.database import Base
 if TYPE_CHECKING:
     from app.models.email_verification import EmailVerification
     from app.models.kyc_record import KycRecord
+    from app.models.ledger import LedgerAccount, LedgerTransaction
+    from app.models.salary import IncomingPayment, SalaryAccount
 
 
 class User(Base):
     """Registered PaySplit customer account."""
 
     __tablename__ = "users"
+    __table_args__ = (
+        CheckConstraint(
+            "expected_salary_day IS NULL OR (expected_salary_day >= 1 AND expected_salary_day <= 31)",
+            name="expected_salary_day_range",
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4
@@ -37,6 +45,9 @@ class User(Base):
     profile_completed_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    expected_salary_day: Mapped[Optional[int]] = mapped_column(
+        Integer, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
@@ -54,6 +65,22 @@ class User(Base):
     kyc_record: Mapped[Optional["KycRecord"]] = relationship(
         back_populates="user",
         uselist=False,
+        cascade="all, delete-orphan",
+    )
+    ledger_accounts: Mapped[list["LedgerAccount"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    transactions: Mapped[list["LedgerTransaction"]] = relationship(
+        back_populates="user",
+    )
+    salary_account: Mapped[Optional["SalaryAccount"]] = relationship(
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    incoming_payments: Mapped[list["IncomingPayment"]] = relationship(
+        back_populates="user",
         cascade="all, delete-orphan",
     )
 
