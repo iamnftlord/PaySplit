@@ -4,6 +4,7 @@ import { ApiError } from "../api/client";
 import {
   fetchExpectedSalaryDate,
   fetchSalaryAccount,
+  provisionSalaryAccount,
   type ExpectedSalaryScheduleResponse,
   type IncomingPaymentRead,
   type SalaryAccountDetailResponse,
@@ -12,10 +13,12 @@ import {
   fetchOnboardingStatus,
   type OnboardingStatusResponse,
 } from "../api/profile";
+import { fetchWallets, type WalletListResponse } from "../api/wallets";
 import { AppTopNav } from "../components/AppTopNav";
 import { CashFlowChart } from "../components/dashboard/CashFlowChart";
 import { SalaryPartitionDonut } from "../components/dashboard/SalaryPartitionDonut";
 import { useAuth } from "../context/AuthContext";
+import { WALLET_CATEGORY_STYLE } from "../utils/wallet";
 
 type ActivityTab = "all" | "wallets" | "beneficiaries";
 
@@ -129,6 +132,7 @@ export function DashboardPage() {
   const [salaryDetail, setSalaryDetail] = useState<SalaryAccountDetailResponse | null>(null);
   const [expectedSchedule, setExpectedSchedule] =
     useState<ExpectedSalaryScheduleResponse | null>(null);
+  const [walletSummary, setWalletSummary] = useState<WalletListResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
@@ -149,16 +153,21 @@ export function DashboardPage() {
     Promise.all([
       fetchOnboardingStatus(token, controller.signal),
       fetchExpectedSalaryDate(token, controller.signal),
+      fetchWallets(token, null, controller.signal),
     ])
-      .then(async ([onboardingData, scheduleData]) => {
+      .then(async ([onboardingData, scheduleData, walletsData]) => {
         if (controller.signal.aborted) return;
         setOnboarding(onboardingData);
         setExpectedSchedule(scheduleData);
+        setWalletSummary(walletsData);
         setError(null);
 
         if (onboardingData.restricted_actions_unlocked) {
           try {
-            const detail = await fetchSalaryAccount(token, controller.signal);
+            let detail = await fetchSalaryAccount(token, controller.signal);
+            if (!controller.signal.aborted && !detail.account) {
+              detail = await provisionSalaryAccount(token);
+            }
             if (!controller.signal.aborted) {
               setSalaryDetail(detail);
               setExpectedSchedule(detail.expected_salary);
@@ -335,7 +344,11 @@ export function DashboardPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] font-sans text-[#101828]">
-      <AppTopNav activeTab="Dashboard" />
+      <AppTopNav
+        activeTab="Dashboard"
+        profileAccount={!loading ? activeAccount : undefined}
+        kycUnlocked={onboarding ? onboarding.restricted_actions_unlocked : undefined}
+      />
 
       {/* Dark atmospheric hero banner matching screenshot */}
       <section
@@ -443,16 +456,10 @@ export function DashboardPage() {
 
             <button
               type="button"
-              onClick={() =>
-                kycUnlocked
-                  ? setBannerMessage(
-                      "Purpose Wallets unlock in Phase 6 right after Salary Account provisioning."
-                    )
-                  : navigate("/kyc")
-              }
+              onClick={() => navigate("/wallets/new")}
               className="inline-flex h-[42px] cursor-pointer items-center gap-1.5 rounded-[12px] bg-[#249AF3] px-4 text-[13.5px] font-medium text-[#FFFFFF] transition-colors hover:bg-[#1A8CE3]"
             >
-              <span>{kycUnlocked ? "+ Create Wallet" : "Complete Setup"}</span>
+              <span>+ Create Wallet</span>
             </button>
           </div>
         </div>
@@ -514,19 +521,33 @@ export function DashboardPage() {
           </div>
 
           {/* Total in Wallets */}
-          <div className="rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-3">
+          <button
+            type="button"
+            onClick={() => navigate("/wallets")}
+            className="w-full cursor-pointer rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-colors hover:border-[#D0D5DD] lg:col-span-3"
+          >
             <div className="flex items-center justify-between text-[13px] font-medium text-[#475467]">
               <span>Total in Wallets</span>
               <ChevronRightIcon />
             </div>
             <p className="mt-2.5 mb-0 text-[24px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
-              {hideBalances ? "••••••" : "₦0"}
+              {hideBalances
+                ? "••••••"
+                : (walletSummary?.formatted_total_balance ?? "₦0.00")}
             </p>
             <div className="mt-2 flex items-center justify-between text-[12px] text-[#667085]">
-              <span>0 Active wallets</span>
-              <span className="font-medium text-[#344054]">0 Target wallets</span>
+              <span>
+                {walletSummary?.wallet_count ?? 0}{" "}
+                {(walletSummary?.wallet_count ?? 0) === 1 ? "Active wallet" : "Active wallets"}
+              </span>
+              <span className="font-medium text-[#344054]">
+                {walletSummary?.target_wallet_count ?? 0}{" "}
+                {(walletSummary?.target_wallet_count ?? 0) === 1
+                  ? "Target wallet"
+                  : "Target wallets"}
+              </span>
             </div>
-          </div>
+          </button>
 
           {/* Expected Next Split Run */}
           <button
@@ -858,11 +879,7 @@ export function DashboardPage() {
                 <button
                   type="button"
                   aria-label="Manage wallets"
-                  onClick={() =>
-                    setBannerMessage(
-                      "Purpose Wallets (Savings, Emergency, Rent) unlock in Phase 6."
-                    )
-                  }
+                  onClick={() => navigate("/wallets")}
                   className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent hover:bg-[#F9FAFB]"
                 >
                   <ChevronRightIcon />
@@ -870,50 +887,57 @@ export function DashboardPage() {
               </div>
 
               <div className="mt-4 space-y-2.5">
-                {[
-                  {
-                    name: "Emergency Fund",
-                    category: "Emergency",
-                    bg: "bg-gradient-to-r from-[#ECFDF3] via-[#F6FEF9] to-[#FFFFFF]",
-                    badgeBg: "bg-[#12B76A]",
-                  },
-                  {
-                    name: "Rent & Bills",
-                    category: "Rent",
-                    bg: "bg-gradient-to-r from-[#FEF3F2] via-[#FFF8F7] to-[#FFFFFF]",
-                    badgeBg: "bg-[#F04438]",
-                  },
-                  {
-                    name: "Wealth Pocket",
-                    category: "Savings",
-                    bg: "bg-gradient-to-r from-[#F4F3FF] via-[#F9F8FF] to-[#FFFFFF]",
-                    badgeBg: "bg-[#7A5AF8]",
-                  },
-                ].map((slot) => (
-                  <div
-                    key={slot.name}
-                    className={`flex items-center justify-between rounded-[14px] border border-[#F2F4F7] px-3.5 py-3 ${slot.bg}`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span
-                        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[14px] font-semibold text-[#FFFFFF] ${slot.badgeBg}`}
-                      >
-                        ₦
-                      </span>
-                      <div>
-                        <p className="m-0 text-[13.5px] font-semibold text-[#101828]">
-                          {slot.name}
-                        </p>
-                        <p className="m-0 text-[11.5px] text-[#667085]">
-                          {slot.category} • Ready in Phase 6
-                        </p>
-                      </div>
-                    </div>
-                    <span className="text-[14px] font-semibold text-[#101828] tabular-nums">
-                      {hideBalances ? "••••" : "₦0"}
-                    </span>
+                {!walletSummary || walletSummary.wallets.length === 0 ? (
+                  <div className="rounded-[14px] border border-dashed border-[#D0D5DD] bg-[#F9FAFB] px-4 py-6 text-center">
+                    <p className="m-0 text-[13.5px] font-medium text-[#344054]">
+                      No wallets created yet
+                    </p>
+                    <p className="mt-1 mb-0 text-[12px] text-[#667085]">
+                      Create goal wallets to organize your salary allocations.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigate("/wallets/new")}
+                      className="mt-3.5 h-[36px] cursor-pointer rounded-[10px] border-0 bg-[#249AF3] px-3.5 text-[12.5px] font-medium text-[#FFFFFF] hover:bg-[#1A8CE3]"
+                    >
+                      + Create Wallet
+                    </button>
                   </div>
-                ))}
+                ) : (
+                  walletSummary.wallets.slice(0, 3).map((wallet) => {
+                    const style = WALLET_CATEGORY_STYLE[wallet.category];
+                    return (
+                      <button
+                        key={wallet.id}
+                        type="button"
+                        onClick={() => navigate(`/wallets/${wallet.id}`)}
+                        className={`flex w-full cursor-pointer items-center justify-between rounded-[14px] border border-[#F2F4F7] bg-gradient-to-r px-3.5 py-3 text-left transition-colors hover:border-[#D0D5DD] ${style.softGradient}`}
+                      >
+                        <div className="flex min-w-0 items-center gap-3 pr-2">
+                          <span
+                            className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] text-[14px] font-semibold text-[#FFFFFF] ${style.badgeBg}`}
+                          >
+                            {style.glyph}
+                          </span>
+                          <div className="min-w-0">
+                            <p className="m-0 truncate text-[13.5px] font-semibold text-[#101828]">
+                              {wallet.name}
+                            </p>
+                            <p className="m-0 text-[11.5px] text-[#667085]">
+                              {wallet.category}
+                              {wallet.target_progress_pct !== null
+                                ? ` • ${wallet.target_progress_pct}% of goal`
+                                : ""}
+                            </p>
+                          </div>
+                        </div>
+                        <span className="shrink-0 text-[14px] font-semibold text-[#101828] tabular-nums">
+                          {hideBalances ? "••••" : wallet.formatted_available_balance}
+                        </span>
+                      </button>
+                    );
+                  })
+                )}
               </div>
             </section>
           </div>

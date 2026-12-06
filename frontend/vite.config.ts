@@ -96,12 +96,25 @@ function autoStartBackendPlugin(): Plugin {
   };
 }
 
-function createApiProxy(): ProxyOptions {
+function createApiProxy(allowHtmlSpaFallback = false): ProxyOptions {
   return {
     target: BACKEND_TARGET,
     changeOrigin: true,
     timeout: 15000,
     proxyTimeout: 15000,
+    ...(allowHtmlSpaFallback
+      ? {
+          bypass: (req) => {
+            if (
+              req.method === "GET" &&
+              typeof req.headers.accept === "string" &&
+              req.headers.accept.includes("text/html")
+            ) {
+              return "/index.html";
+            }
+          },
+        }
+      : {}),
     configure: (proxy) => {
       proxy.on("error", (_err, _req, res) => {
         if ("writeHead" in res && !res.headersSent) {
@@ -125,9 +138,10 @@ export default defineConfig({
     proxy: {
       "/health": createApiProxy(),
       "/auth": createApiProxy(),
-      "/profile": createApiProxy(),
-      "/kyc": createApiProxy(),
-      "/salary-account": createApiProxy(),
+      "/profile": createApiProxy(true),
+      "/kyc": createApiProxy(true),
+      "/salary-account": createApiProxy(true),
+      "/wallets": createApiProxy(true),
       "/webhooks": createApiProxy(),
     },
   },

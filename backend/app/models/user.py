@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from app.models.kyc_record import KycRecord
     from app.models.ledger import LedgerAccount, LedgerTransaction
     from app.models.salary import IncomingPayment, SalaryAccount
+    from app.models.wallet import Wallet
 
 
 class User(Base):
@@ -80,6 +81,10 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     incoming_payments: Mapped[list["IncomingPayment"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    wallets: Mapped[list["Wallet"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

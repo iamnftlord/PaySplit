@@ -1,9 +1,13 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useCallback, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import type { SalaryAccountRead } from "../api/salary";
 import { useAuth } from "../context/AuthContext";
+import { ProfileOverlayModal } from "./ProfileOverlayModal";
 
 interface AppTopNavProps {
-  activeTab?: "Dashboard" | "Transactions" | "Destination" | "My Wallet" | "Split Rules";
+  activeTab?: "Dashboard" | "Wallets" | "Transactions" | "Destination" | "My Wallet" | "Split Rules";
+  profileAccount?: SalaryAccountRead | null;
+  kycUnlocked?: boolean;
 }
 
 function PaySplitWordmark() {
@@ -43,20 +47,32 @@ function PaySplitWordmark() {
 
 const TOP_TABS = [
   { label: "Dashboard", to: "/dashboard" },
+  { label: "Wallets", to: "/wallets" },
   { label: "Transactions", to: null },
   { label: "Destination", to: null },
   { label: "Split Rules", to: null },
 ] as const;
 
-export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
-  const navigate = useNavigate();
-  const { user, clearSession } = useAuth();
-  const [menuOpen, setMenuOpen] = useState(false);
+export function AppTopNav({
+  activeTab = "Dashboard",
+  profileAccount,
+  kycUnlocked,
+}: AppTopNavProps) {
+  const { user } = useAuth();
+  const profileTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const firstName = user?.first_name?.trim() || "User";
   const initial = firstName.charAt(0).toUpperCase();
+
+  const handleCloseProfile = useCallback(() => {
+    setProfileOpen(false);
+    window.setTimeout(() => {
+      profileTriggerRef.current?.focus();
+    }, 10);
+  }, []);
 
   return (
     <header className="relative z-30 border-b border-[#EAECF0] bg-[#FFFFFF]">
@@ -188,10 +204,14 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
           </button>
 
           <button
+            ref={profileTriggerRef}
             type="button"
-            onClick={() => setMenuOpen((prev) => !prev)}
-            aria-expanded={menuOpen}
-            aria-haspopup="menu"
+            onClick={() => {
+              setMobileMenuOpen(false);
+              setProfileOpen((prev) => !prev);
+            }}
+            aria-expanded={profileOpen}
+            aria-haspopup="dialog"
             className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] pl-1.5 pr-3 text-[13.5px] font-medium text-[#101828] transition-colors hover:bg-[#F9FAFB]"
           >
             <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#0D283A] text-[11px] font-semibold text-[#FFFFFF]">
@@ -199,59 +219,6 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
             </span>
             <span className="max-w-[100px] truncate">{firstName}</span>
           </button>
-
-          {menuOpen && (
-            <div
-              role="menu"
-              className="absolute right-0 top-11 z-40 w-48 rounded-[12px] border border-[#EAECF0] bg-[#FFFFFF] p-1.5 shadow-lg"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigate("/dashboard");
-                }}
-                className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] text-[#344054] hover:bg-[#F9FAFB]"
-              >
-                Dashboard
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigate("/salary-account");
-                }}
-                className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] text-[#344054] hover:bg-[#F9FAFB]"
-              >
-                Salary Account
-              </button>
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  navigate("/profile-setup");
-                }}
-                className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] text-[#344054] hover:bg-[#F9FAFB]"
-              >
-                Profile Setup
-              </button>
-              <div className="my-1 border-t border-[#F2F4F7]" />
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setMenuOpen(false);
-                  clearSession();
-                }}
-                className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] font-medium text-[#B42318] hover:bg-[#FEF2F2]"
-              >
-                Sign out
-              </button>
-            </div>
-          )}
         </div>
       </div>
 
@@ -319,6 +286,13 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
           </button>
         </div>
       )}
+
+      <ProfileOverlayModal
+        open={profileOpen}
+        onClose={handleCloseProfile}
+        preloadedAccount={profileAccount}
+        preloadedKycUnlocked={kycUnlocked}
+      />
     </header>
   );
 }

@@ -10,6 +10,9 @@ import { ProfileSetupPage } from "./pages/ProfileSetupPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SalaryAccountPage } from "./pages/SalaryAccountPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
+import { WalletCreatePage } from "./pages/WalletCreatePage";
+import { WalletDetailPage } from "./pages/WalletDetailPage";
+import { WalletsPage } from "./pages/WalletsPage";
 import { WelcomePage } from "./pages/WelcomePage";
 
 function RequireVerifiedAuth({ children }: { children: ReactNode }) {
@@ -110,6 +113,30 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <SalaryAccountPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/wallets"
+            element={
+              <RequireVerifiedAuth>
+                <WalletsPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/wallets/new"
+            element={
+              <RequireVerifiedAuth>
+                <WalletCreatePage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/wallets/:walletId"
+            element={
+              <RequireVerifiedAuth>
+                <WalletDetailPage />
               </RequireVerifiedAuth>
             }
           />
