@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 
 interface AppTopNavProps {
-  activeTab?: "Dashboard" | "Transactions" | "My Wallet" | "Split Rules";
+  activeTab?: "Dashboard" | "Transactions" | "Destination" | "My Wallet" | "Split Rules";
 }
 
 function PaySplitWordmark() {
@@ -44,7 +44,7 @@ function PaySplitWordmark() {
 const TOP_TABS = [
   { label: "Dashboard", to: "/dashboard" },
   { label: "Transactions", to: null },
-  { label: "My Wallet", to: null },
+  { label: "Destination", to: null },
   { label: "Split Rules", to: null },
 ] as const;
 
@@ -52,6 +52,7 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
   const navigate = useNavigate();
   const { user, clearSession } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const firstName = user?.first_name?.trim() || "User";
@@ -60,13 +61,38 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
   return (
     <header className="relative z-30 border-b border-[#EAECF0] bg-[#FFFFFF]">
       <div className="mx-auto flex h-[64px] max-w-[1200px] items-center justify-between gap-4 px-4 sm:px-8">
-        <Link
-          to="/dashboard"
-          aria-label="PaySplit Dashboard"
-          className="inline-flex shrink-0 items-center transition-opacity hover:opacity-85"
-        >
-          <PaySplitWordmark />
-        </Link>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+            aria-label="Toggle navigation menu"
+            aria-expanded={mobileMenuOpen}
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB] md:hidden"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {mobileMenuOpen ? (
+                <>
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </>
+              ) : (
+                <>
+                  <line x1="3" y1="6" x2="21" y2="6" />
+                  <line x1="3" y1="12" x2="21" y2="12" />
+                  <line x1="3" y1="18" x2="21" y2="18" />
+                </>
+              )}
+            </svg>
+          </button>
+
+          <Link
+            to="/dashboard"
+            aria-label="PaySplit Dashboard"
+            className="inline-flex shrink-0 items-center transition-opacity hover:opacity-85"
+          >
+            <PaySplitWordmark />
+          </Link>
+        </div>
 
         <nav
           aria-label="Primary app navigation"
@@ -111,34 +137,6 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
         <div className="relative flex items-center gap-2">
           <button
             type="button"
-            aria-label="Notifications"
-            onClick={() =>
-              setStatusNotice(
-                user?.profile_completed
-                  ? "Next step: complete identity verification to unlock your salary account."
-                  : "Complete Profile Basics to proceed with identity verification."
-              )
-            }
-            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB]"
-          >
-            <svg
-              width="17"
-              height="17"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-            </svg>
-          </button>
-
-          <button
-            type="button"
             aria-label="Search"
             onClick={() =>
               setStatusNotice("Quick search will be available once wallets and transactions are active.")
@@ -158,6 +156,34 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
             >
               <circle cx="11" cy="11" r="7" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Notifications"
+            onClick={() =>
+              setStatusNotice(
+                user?.profile_completed
+                  ? "View your latest PaySplit setup and salary notices in the dashboard header."
+                  : "Complete Profile Basics to proceed with identity verification."
+              )
+            }
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB]"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
             </svg>
           </button>
 
@@ -195,6 +221,17 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
                 role="menuitem"
                 onClick={() => {
                   setMenuOpen(false);
+                  navigate("/salary-account");
+                }}
+                className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] text-[#344054] hover:bg-[#F9FAFB]"
+              >
+                Salary Account
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
                   navigate("/profile-setup");
                 }}
                 className="flex w-full cursor-pointer items-center rounded-[8px] px-3 py-2 text-left text-[13px] text-[#344054] hover:bg-[#F9FAFB]"
@@ -217,6 +254,58 @@ export function AppTopNav({ activeTab = "Dashboard" }: AppTopNavProps) {
           )}
         </div>
       </div>
+
+      {mobileMenuOpen && (
+        <nav
+          aria-label="Mobile app navigation"
+          className="border-t border-[#EAECF0] bg-[#FFFFFF] px-4 py-3 md:hidden"
+        >
+          <div className="flex flex-col gap-1">
+            {TOP_TABS.map((tab) => {
+              const isActive = tab.label === activeTab;
+              if (tab.to) {
+                return (
+                  <Link
+                    key={tab.label}
+                    to={tab.to}
+                    onClick={() => setMobileMenuOpen(false)}
+                    className={[
+                      "rounded-[10px] px-3 py-2 text-[14px] transition-colors",
+                      isActive
+                        ? "bg-[#F0F9FF] font-medium text-[#249AF3]"
+                        : "text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]",
+                    ].join(" ")}
+                  >
+                    {tab.label}
+                  </Link>
+                );
+              }
+              return (
+                <button
+                  key={tab.label}
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setStatusNotice(
+                      `${tab.label} unlocks once upcoming setup modules are active.`
+                    );
+                  }}
+                  className="cursor-pointer rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-[14px] text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]"
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+            <Link
+              to="/salary-account"
+              onClick={() => setMobileMenuOpen(false)}
+              className="rounded-[10px] px-3 py-2 text-[14px] text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]"
+            >
+              Salary Account
+            </Link>
+          </div>
+        </nav>
+      )}
 
       {statusNotice && (
         <div className="border-t border-[#F2F4F7] bg-[#F8FAFC] px-4 py-2 text-center text-[12.5px] text-[#475467]">

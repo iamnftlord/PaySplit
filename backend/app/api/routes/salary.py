@@ -1,0 +1,231 @@
+"""Salary collection account, expected salary date, and incoming payment webhook routes."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from sqlalchemy.orm import Session
+
+from app.api.deps import require_kyc_approved, require_verified_email
+from app.core.config import Settings, get_settings
+from app.core.database import get_db
+from app.models.salary import SalaryAccount
+from app.models.user import User
+from app.providers import PaymentProvider, get_active_payment_provider
+from app.providers.exceptions import ProviderAuthError, ProviderValidationError
+from app.schemas.salary import (
+    ExpectedSalaryDayUpdateRequest,
+    ExpectedSalaryScheduleResponse,
+    IncomingPaymentRead,
+    IncomingPaymentWebhookResponse,
+    SalaryAccountBalanceSummary,
+    SalaryAccountDetailResponse,
+    SalaryAccountRead,
+)
+from app.services.ledger import format_kobo_as_ngn, get_account_balance
+from app.services.salary import (
+    IncomingPaymentValidationError,
+    SalaryAccountNotFoundError,
+    SalaryProvisioningPreconditionError,
+    build_salary_account_next_step,
+    describe_expected_salary_schedule,
+    format_balance_summary,
+    format_payment_read,
+    get_salary_account_by_user,
+    list_recent_incoming_payments,
+    process_incoming_payment_webhook,
+    provision_or_get_salary_account,
+    update_expected_salary_day,
+)
+
+router = APIRouter(prefix="/salary-account", tags=["salary-account"])
+webhooks_router = APIRouter(prefix="/webhooks/payments", tags=["webhooks"])
+
+
+def _build_detail_response(
+    db: Session,
+    *,
+    user: User,
+    account: SalaryAccount | None,
+) -> SalaryAccountDetailResponse:
+    balance_summary = None
+    recent_payments = []
+    if account is not None:
+        balance = get_account_balance(db, account.ledger_account_id)
+        balance_summary = SalaryAccountBalanceSummary(**format_balance_summary(balance))
+        recent_payments = [
+            IncomingPaymentRead(**format_payment_read(item))
+            for item in list_recent_incoming_payments(db, user_id=user.id)
+        ]
+
+    schedule = ExpectedSalaryScheduleResponse(
+        **describe_expected_salary_schedule(db, user)
+    )
+    return SalaryAccountDetailResponse(
+        account=SalaryAccountRead.model_validate(account) if account else None,
+        balance=balance_summary,
+        expected_salary=schedule,
+        recent_incoming_payments=recent_payments,
+        next_step=build_salary_account_next_step(account),
+    )
+
+
+@router.get(
+    "",
+    response_model=SalaryAccountDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_salary_account(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_kyc_approved),
+) -> SalaryAccountDetailResponse:
+    """Return the KYC-approved user's salary account, ledger balance, and recent receipts."""
+    account = get_salary_account_by_user(db, current_user.id)
+    return _build_detail_response(db, user=current_user, account=account)
+
+
+@router.post(
+    "/provision",
+    response_model=SalaryAccountDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def provision_salary_account(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_kyc_approved),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+) -> SalaryAccountDetailResponse:
+    """Provision the dedicated virtual salary account once KYC is approved."""
+    try:
+        account = provision_or_get_salary_account(
+            db,
+            user=current_user,
+            settings=settings,
+            payment_provider=payment_provider,
+            force_retry=False,
+        )
+    except SalaryProvisioningPreconditionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return _build_detail_response(db, user=current_user, account=account)
+
+
+@router.post(
+    "/retry",
+    response_model=SalaryAccountDetailResponse,
+    status_code=status.HTTP_200_OK,
+)
+def retry_salary_account_provisioning(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_kyc_approved),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+) -> SalaryAccountDetailResponse:
+    """Retry provisioning for a pending or failed salary collection account."""
+    try:
+        account = provision_or_get_salary_account(
+            db,
+            user=current_user,
+            settings=settings,
+            payment_provider=payment_provider,
+            force_retry=True,
+        )
+    except SalaryProvisioningPreconditionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
+    return _build_detail_response(db, user=current_user, account=account)
+
+
+@router.get(
+    "/expected-date",
+    response_model=ExpectedSalaryScheduleResponse,
+    status_code=status.HTTP_200_OK,
+)
+def get_expected_salary_date(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_verified_email),
+) -> ExpectedSalaryScheduleResponse:
+    """Return the user's configured expected salary day and computed next estimate."""
+    return ExpectedSalaryScheduleResponse(
+        **describe_expected_salary_schedule(db, current_user)
+    )
+
+
+@router.put(
+    "/expected-date",
+    response_model=ExpectedSalaryScheduleResponse,
+    status_code=status.HTTP_200_OK,
+)
+def set_expected_salary_date(
+    payload: ExpectedSalaryDayUpdateRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_verified_email),
+) -> ExpectedSalaryScheduleResponse:
+    """Set or update the monthly expected salary day (1–31) without triggering any split."""
+    updated_user = update_expected_salary_day(
+        db,
+        user=current_user,
+        expected_salary_day=payload.expected_salary_day,
+    )
+    return ExpectedSalaryScheduleResponse(
+        **describe_expected_salary_schedule(db, updated_user)
+    )
+
+
+@webhooks_router.post(
+    "/incoming",
+    response_model=IncomingPaymentWebhookResponse,
+    status_code=status.HTTP_200_OK,
+)
+def receive_incoming_payment_webhook(
+    payload: dict[str, Any],
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    x_webhook_signature: str | None = Header(
+        default=None, alias="X-Webhook-Signature"
+    ),
+) -> IncomingPaymentWebhookResponse:
+    """Process a signed provider webhook for incoming salary deposits idempotently."""
+    try:
+        result = process_incoming_payment_webhook(
+            db,
+            payload=payload,
+            signature=x_webhook_signature,
+            payment_provider=payment_provider,
+            settings=settings,
+        )
+    except ProviderAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+    except (ProviderValidationError, IncomingPaymentValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except SalaryAccountNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+
+    return IncomingPaymentWebhookResponse(
+        received=True,
+        duplicate=result.duplicate,
+        status_changed=result.status_changed,
+        message=result.message,
+        payment=IncomingPaymentRead(**format_payment_read(result.payment)),
+        salary_account_balance_kobo=result.balance.available_balance_kobo,
+        formatted_available_balance=format_kobo_as_ngn(
+            result.balance.available_balance_kobo
+        ),
+    )

@@ -74,19 +74,41 @@ __all__ = [
     "VirtualAccountRequest",
     "VirtualAccountResult",
     "VirtualAccountStatus",
+    "get_active_payment_provider",
     "get_kyc_provider",
     "get_payment_provider",
     "map_provider_kyc_status",
 ]
 
 
+@lru_cache(maxsize=4)
+def _cached_payment_provider(
+    payment_provider: str,
+    mock_webhook_secret: str | None,
+) -> PaymentProvider:
+    if payment_provider == "mock":
+        return MockProvider(webhook_secret=mock_webhook_secret)
+    raise ValueError(f"Unsupported payment provider: {payment_provider}")
+
+
 @lru_cache(maxsize=1)
 def get_payment_provider() -> PaymentProvider:
     """Return the singleton PaymentProvider instance for the active configuration."""
     settings = get_settings()
-    if settings.payment_provider == "mock":
-        return MockProvider(webhook_secret=settings.mock_webhook_secret)
-    raise ValueError(f"Unsupported payment provider: {settings.payment_provider}")
+    return _cached_payment_provider(
+        settings.payment_provider,
+        settings.mock_webhook_secret,
+    )
+
+
+def get_active_payment_provider(
+    settings: Settings = Depends(get_settings),
+) -> PaymentProvider:
+    """FastAPI dependency returning the PaymentProvider for injected Settings."""
+    return _cached_payment_provider(
+        settings.payment_provider,
+        settings.mock_webhook_secret,
+    )
 
 
 @lru_cache(maxsize=4)

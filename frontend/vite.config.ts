@@ -127,6 +127,8 @@ export default defineConfig({
       "/auth": createApiProxy(),
       "/profile": createApiProxy(),
       "/kyc": createApiProxy(),
+      "/salary-account": createApiProxy(),
+      "/webhooks": createApiProxy(),
     },
   },
 });

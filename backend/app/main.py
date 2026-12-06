@@ -16,6 +16,8 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.kyc import router as kyc_router
 from app.api.routes.mock_termii import router as mock_termii_router
 from app.api.routes.profile import router as profile_router
+from app.api.routes.salary import router as salary_router
+from app.api.routes.salary import webhooks_router as payment_webhooks_router
 from app.core.config import Settings, get_settings
 from app.core.database import check_db_connection, dispose_engine
 from app.core.logging import configure_logging, request_id_ctx
@@ -125,6 +127,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(profile_router)
     application.include_router(kyc_router)
+    application.include_router(salary_router)
+    application.include_router(payment_webhooks_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 

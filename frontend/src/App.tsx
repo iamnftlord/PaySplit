@@ -8,6 +8,7 @@ import { LandingPage } from "./pages/LandingPage";
 import { LoginPage } from "./pages/LoginPage";
 import { ProfileSetupPage } from "./pages/ProfileSetupPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { SalaryAccountPage } from "./pages/SalaryAccountPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { WelcomePage } from "./pages/WelcomePage";
 
@@ -101,6 +102,14 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <DashboardPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/salary-account"
+            element={
+              <RequireVerifiedAuth>
+                <SalaryAccountPage />
               </RequireVerifiedAuth>
             }
           />
