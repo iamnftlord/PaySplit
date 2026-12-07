@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import type { MonthlyCashFlowBucket } from "../../api/reporting";
 import type { IncomingPaymentRead } from "../../api/salary";
 
 export interface CashFlowPoint {
@@ -12,6 +13,7 @@ export interface CashFlowPoint {
 interface CashFlowChartProps {
   availableBalanceKobo: number;
   incomingPayments: IncomingPaymentRead[];
+  monthlyCashflow?: MonthlyCashFlowBucket[];
   hideBalances?: boolean;
 }
 
@@ -43,12 +45,23 @@ function formatFullNaira(kobo: number): string {
 export function CashFlowChart({
   availableBalanceKobo,
   incomingPayments,
+  monthlyCashflow,
   hideBalances = false,
 }: CashFlowChartProps) {
   const [rangeMode, setRangeMode] = useState<"9m" | "6m">("9m");
 
   const points = useMemo<CashFlowPoint[]>(() => {
     const monthsCount = rangeMode === "9m" ? 9 : 6;
+    if (monthlyCashflow && monthlyCashflow.length > 0) {
+      return monthlyCashflow.slice(-monthsCount).map((bucket) => ({
+        key: bucket.month_key,
+        label: bucket.label,
+        fullDateLabel: bucket.full_date_label,
+        inflowKobo: bucket.salary_received_kobo,
+        outflowKobo: bucket.beneficiaries_transferred_kobo,
+      }));
+    }
+
     const now = new Date();
     const monthBuckets: CashFlowPoint[] = [];
 
@@ -86,7 +99,7 @@ export function CashFlowChart({
     }
 
     return monthBuckets;
-  }, [incomingPayments, rangeMode]);
+  }, [incomingPayments, monthlyCashflow, rangeMode]);
 
   const defaultActiveIdx = useMemo(() => {
     for (let i = points.length - 1; i >= 0; i -= 1) {

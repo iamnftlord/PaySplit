@@ -129,3 +129,66 @@ export async function apiRequest<T>(
     signal?.removeEventListener("abort", onExternalAbort);
   }
 }
+
+export async function downloadApiFile(
+  path: string,
+  options: { token: string; fallbackFilename: string; timeoutMs?: number }
+): Promise<void> {
+  const { token, fallbackFilename, timeoutMs = 25000 } = options;
+  const controller = new AbortController();
+  let timedOut = false;
+
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  try {
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+      signal: controller.signal,
+    });
+
+    const requestId = response.headers.get("X-Request-ID");
+    if (!response.ok) {
+      let detail = `Download failed with HTTP ${response.status}`;
+      try {
+        const body: unknown = await response.json();
+        detail = extractErrorMessage(body, detail);
+      } catch {
+        // Ignore non-JSON bodies
+      }
+      throw new ApiError(detail, response.status, requestId);
+    }
+
+    const blob = await response.blob();
+    const disposition = response.headers.get("Content-Disposition") ?? "";
+    const match = disposition.match(/filename="?([^";]+)"?/i);
+    const filename = match?.[1]?.trim() || fallbackFilename;
+
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 1500);
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError(`Download timed out after ${timeoutMs}ms.`, 408);
+    }
+    if (err instanceof TypeError) {
+      throw new ApiError(
+        "Unable to reach the PaySplit backend API. Make sure the backend server is running.",
+        503
+      );
+    }
+    throw err;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}

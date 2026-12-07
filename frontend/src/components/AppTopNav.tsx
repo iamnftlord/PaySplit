@@ -56,7 +56,7 @@ const TOP_TABS = [
   { label: "Dashboard", to: "/dashboard" },
   { label: "Wallets", to: "/wallets" },
   { label: "Beneficiaries", to: "/beneficiaries" },
-  { label: "Transactions", to: null },
+  { label: "Transactions", to: "/transactions" },
   { label: "Split Rules", to: "/split-rules" },
 ] as const;
 
@@ -123,36 +123,19 @@ export function AppTopNav({
         >
           {TOP_TABS.map((tab) => {
             const isActive = tab.label === activeTab;
-            if (tab.to) {
-              return (
-                <Link
-                  key={tab.label}
-                  to={tab.to}
-                  className={[
-                    "inline-flex h-full items-center border-b-2 px-1 text-[14px] transition-colors",
-                    isActive
-                      ? "border-[#249AF3] font-medium text-[#101828]"
-                      : "border-transparent font-normal text-[#475467] hover:text-[#101828]",
-                  ].join(" ")}
-                >
-                  {tab.label}
-                </Link>
-              );
-            }
-
             return (
-              <button
+              <Link
                 key={tab.label}
-                type="button"
-                onClick={() =>
-                  setStatusNotice(
-                    `${tab.label} unlocks once onboarding is complete in upcoming phases.`
-                  )
-                }
-                className="inline-flex h-full cursor-pointer items-center border-b-2 border-transparent bg-transparent px-1 text-[14px] font-normal text-[#475467] transition-colors hover:text-[#101828]"
+                to={tab.to}
+                className={[
+                  "inline-flex h-full items-center border-b-2 px-1 text-[14px] transition-colors",
+                  isActive
+                    ? "border-[#249AF3] font-medium text-[#101828]"
+                    : "border-transparent font-normal text-[#475467] hover:text-[#101828]",
+                ].join(" ")}
               >
                 {tab.label}
-              </button>
+              </Link>
             );
           })}
         </nav>
@@ -237,37 +220,20 @@ export function AppTopNav({
           <div className="flex flex-col gap-1">
             {TOP_TABS.map((tab) => {
               const isActive = tab.label === activeTab;
-              if (tab.to) {
-                return (
-                  <Link
-                    key={tab.label}
-                    to={tab.to}
-                    onClick={() => setMobileMenuOpen(false)}
-                    className={[
-                      "rounded-[10px] px-3 py-2 text-[14px] transition-colors",
-                      isActive
-                        ? "bg-[#F0F9FF] font-medium text-[#249AF3]"
-                        : "text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]",
-                    ].join(" ")}
-                  >
-                    {tab.label}
-                  </Link>
-                );
-              }
               return (
-                <button
+                <Link
                   key={tab.label}
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    setStatusNotice(
-                      `${tab.label} unlocks once upcoming setup modules are active.`
-                    );
-                  }}
-                  className="cursor-pointer rounded-[10px] border-0 bg-transparent px-3 py-2 text-left text-[14px] text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]"
+                  to={tab.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={[
+                    "rounded-[10px] px-3 py-2 text-[14px] transition-colors",
+                    isActive
+                      ? "bg-[#F0F9FF] font-medium text-[#249AF3]"
+                      : "text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]",
+                  ].join(" ")}
                 >
                   {tab.label}
-                </button>
+                </Link>
               );
             })}
             <Link

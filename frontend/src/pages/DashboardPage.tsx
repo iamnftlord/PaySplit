@@ -2,18 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import {
-  fetchExpectedSalaryDate,
+  downloadStatementExport,
+  fetchDashboardSummary,
+  type DashboardSummaryResponse,
+  type TransactionSummaryRead,
+} from "../api/reporting";
+import {
   fetchSalaryAccount,
   provisionSalaryAccount,
-  type ExpectedSalaryScheduleResponse,
-  type IncomingPaymentRead,
   type SalaryAccountDetailResponse,
 } from "../api/salary";
-import {
-  fetchOnboardingStatus,
-  type OnboardingStatusResponse,
-} from "../api/profile";
-import { fetchWallets, type WalletListResponse } from "../api/wallets";
 import { AppTopNav } from "../components/AppTopNav";
 import { RunNowModal } from "../components/RunNowModal";
 import { CashFlowChart } from "../components/dashboard/CashFlowChart";
@@ -103,18 +101,25 @@ function ChevronRightIcon({ className = "text-[#667085]" }: { className?: string
   );
 }
 
-function ActivityStatusBadge({ status }: { status: IncomingPaymentRead["status"] }) {
-  if (status === "confirmed") {
+function ActivityStatusBadge({ status }: { status: string }) {
+  if (status === "confirmed" || status === "successful") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#ECFDF3] px-2.5 py-0.5 text-[11.5px] font-medium text-[#067647]">
         Success
       </span>
     );
   }
-  if (status === "received") {
+  if (status === "received" || status === "pending") {
     return (
       <span className="inline-flex items-center rounded-full bg-[#FFFAEB] px-2.5 py-0.5 text-[11.5px] font-medium text-[#B54708]">
         Pending
+      </span>
+    );
+  }
+  if (status === "reversed") {
+    return (
+      <span className="inline-flex items-center rounded-full bg-[#F2F4F7] px-2.5 py-0.5 text-[11.5px] font-medium text-[#344054]">
+        Reversed
       </span>
     );
   }
@@ -129,14 +134,13 @@ export function DashboardPage() {
   const navigate = useNavigate();
   const { token, user } = useAuth();
 
-  const [onboarding, setOnboarding] = useState<OnboardingStatusResponse | null>(null);
+  const [dashboardSummary, setDashboardSummary] =
+    useState<DashboardSummaryResponse | null>(null);
   const [salaryDetail, setSalaryDetail] = useState<SalaryAccountDetailResponse | null>(null);
-  const [expectedSchedule, setExpectedSchedule] =
-    useState<ExpectedSalaryScheduleResponse | null>(null);
-  const [walletSummary, setWalletSummary] = useState<WalletListResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState<boolean>(false);
 
   const [hideBalances, setHideBalances] = useState<boolean>(false);
   const [runNowOpen, setRunNowOpen] = useState<boolean>(false);
@@ -153,27 +157,28 @@ export function DashboardPage() {
     }
 
     setLoading(true);
-    Promise.all([
-      fetchOnboardingStatus(token, controller.signal),
-      fetchExpectedSalaryDate(token, controller.signal),
-      fetchWallets(token, null, controller.signal),
-    ])
-      .then(async ([onboardingData, scheduleData, walletsData]) => {
+    fetchDashboardSummary(token, "this_month", controller.signal)
+      .then(async (summary) => {
         if (controller.signal.aborted) return;
-        setOnboarding(onboardingData);
-        setExpectedSchedule(scheduleData);
-        setWalletSummary(walletsData);
+        setDashboardSummary(summary);
         setError(null);
 
-        if (onboardingData.restricted_actions_unlocked) {
+        if (summary.onboarding.restricted_actions_unlocked) {
           try {
             let detail = await fetchSalaryAccount(token, controller.signal);
             if (!controller.signal.aborted && !detail.account) {
               detail = await provisionSalaryAccount(token);
+              if (!controller.signal.aborted) {
+                const refreshed = await fetchDashboardSummary(
+                  token,
+                  "this_month",
+                  controller.signal
+                );
+                if (!controller.signal.aborted) setDashboardSummary(refreshed);
+              }
             }
             if (!controller.signal.aborted) {
               setSalaryDetail(detail);
-              setExpectedSchedule(detail.expected_salary);
             }
           } catch {
             // Non-fatal: SalaryAccountPage handles full provisioning/retry UI.
@@ -197,18 +202,31 @@ export function DashboardPage() {
     return () => controller.abort();
   }, [token, user?.profile_completed, user?.country, user?.phone_number, refreshTick]);
 
+  const onboarding = dashboardSummary?.onboarding ?? null;
+  const expectedSchedule = dashboardSummary?.expected_salary ?? null;
   const kycUnlocked = onboarding?.restricted_actions_unlocked ?? false;
   const firstName = user?.first_name?.trim() || "there";
   const fullName = `${user?.first_name ?? ""} ${user?.last_name ?? ""}`.trim() || firstName;
   const heroDate = useMemo(() => formatHeroDate(new Date()), []);
 
-  const activeAccount = salaryDetail?.account ?? null;
-  const activeBalance = salaryDetail?.balance ?? null;
-  const availableBalanceKobo = activeBalance?.available_balance_kobo ?? 0;
+  const activeAccount =
+    dashboardSummary?.salary_account ?? salaryDetail?.account ?? null;
+  const activeBalance =
+    dashboardSummary?.salary_balance ?? salaryDetail?.balance ?? null;
+  const availableBalanceKobo =
+    dashboardSummary?.remaining_salary_kobo ?? activeBalance?.available_balance_kobo ?? 0;
   const pendingInflowKobo = activeBalance?.pending_inflow_kobo ?? 0;
   const recentPayments = useMemo(
     () => salaryDetail?.recent_incoming_payments ?? [],
     [salaryDetail]
+  );
+  const recentTransactions = useMemo(
+    () => dashboardSummary?.recent_transactions ?? [],
+    [dashboardSummary]
+  );
+  const walletsList = useMemo(
+    () => dashboardSummary?.wallets ?? [],
+    [dashboardSummary]
   );
 
   // Actionable floating notification slides inside the hero header
@@ -302,47 +320,47 @@ export function DashboardPage() {
     };
   }, [availableBalanceKobo, pendingInflowKobo]);
 
-  const filteredActivities = useMemo(() => {
+  const filteredActivities = useMemo<TransactionSummaryRead[]>(() => {
     const q = activitySearch.trim().toLowerCase();
-    // Phase 5 only has incoming salary receipts; wallets & beneficiaries tabs become populated in Phases 6–9
-    if (activityTab !== "all") {
-      return [];
+    return recentTransactions.filter((item) => {
+      if (
+        activityTab === "wallets" &&
+        item.transaction_type !== "wallet_allocation" &&
+        item.transaction_type !== "wallet_to_salary"
+      ) {
+        return false;
+      }
+      if (activityTab === "beneficiaries" && item.transaction_type !== "beneficiary_transfer") {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        item.reference.toLowerCase().includes(q) ||
+        item.category_or_destination.toLowerCase().includes(q) ||
+        item.transaction_type_label.toLowerCase().includes(q) ||
+        item.source_label.toLowerCase().includes(q) ||
+        item.destination_label.toLowerCase().includes(q) ||
+        (item.description ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [recentTransactions, activitySearch, activityTab]);
+
+  async function handleExportCsv() {
+    if (!token || isExporting) return;
+    setIsExporting(true);
+    try {
+      const now = new Date();
+      const start = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
+      const end = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+        now.getDate()
+      ).padStart(2, "0")}`;
+      await downloadStatementExport(token, start, end, "csv");
+      setBannerMessage("Exported reconciled month-to-date CSV statement.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Could not export CSV statement.");
+    } finally {
+      setIsExporting(false);
     }
-    if (!q) return recentPayments;
-    return recentPayments.filter(
-      (item) =>
-        item.provider_ref.toLowerCase().includes(q) ||
-        (item.sender_name ?? "").toLowerCase().includes(q) ||
-        (item.narration ?? "").toLowerCase().includes(q)
-    );
-  }, [recentPayments, activitySearch, activityTab]);
-
-  function handleExportCsv() {
-    const headers = ["Date", "Reference", "Type", "Sender/Narration", "Status", "Amount"];
-    const rows = recentPayments.map((p) => [
-      p.occurred_at,
-      p.provider_ref,
-      "Salary Deposit",
-      p.sender_name || p.narration || "Salary deposit",
-      p.status,
-      p.formatted_amount,
-    ]);
-    const csvLines = [headers, ...rows]
-      .map((row) =>
-        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
-      )
-      .join("\n");
-
-    const blob = new Blob([csvLines], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `paysplit-summary-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    setBannerMessage("Exported salary summary CSV.");
   }
 
   return (
@@ -516,22 +534,43 @@ export function DashboardPage() {
                 {kycUnlocked ? "View Account Details" : "Complete KYC"}
               </button>
             </div>
+            {dashboardSummary && (
+              <p className="mt-1 mb-0 text-[12px] text-[#667085]">
+                Salary received ({dashboardSummary.period_label}):{" "}
+                <span className="font-semibold text-[#344054]">
+                  {hideBalances ? "••••••" : dashboardSummary.formatted_salary_received}
+                </span>
+              </p>
+            )}
           </div>
 
           {/* Split Allocation */}
-          <div className="rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)] lg:col-span-3">
+          <button
+            type="button"
+            onClick={() => navigate("/split-rules")}
+            className="w-full cursor-pointer rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-colors hover:border-[#D0D5DD] lg:col-span-3"
+          >
             <div className="flex items-center justify-between text-[13px] font-medium text-[#475467]">
               <span>Split Allocation</span>
               <ChevronRightIcon />
             </div>
             <p className="mt-2.5 mb-0 text-[24px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
-              {hideBalances ? "••••••" : "₦0"}
+              {hideBalances
+                ? "••••••"
+                : (dashboardSummary?.formatted_total_allocated ?? "₦0.00")}
             </p>
             <div className="mt-2 flex items-center justify-between text-[12px]">
-              <span className="text-[#667085]">0 Split running</span>
-              <span className="font-medium text-[#12B76A]">↑ 0% of Salary</span>
+              <span className="text-[#667085]">
+                {dashboardSummary?.active_rules_count ?? 0}{" "}
+                {(dashboardSummary?.active_rules_count ?? 0) === 1
+                  ? "Rule active"
+                  : "Rules active"}
+              </span>
+              <span className="font-medium text-[#12B76A]">
+                ↑ {dashboardSummary?.allocation_pct_of_salary ?? 0}% of Salary
+              </span>
             </div>
-          </div>
+          </button>
 
           {/* Total in Wallets */}
           <button
@@ -546,16 +585,16 @@ export function DashboardPage() {
             <p className="mt-2.5 mb-0 text-[24px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
               {hideBalances
                 ? "••••••"
-                : (walletSummary?.formatted_total_balance ?? "₦0.00")}
+                : (dashboardSummary?.formatted_total_wallet_balance ?? "₦0.00")}
             </p>
             <div className="mt-2 flex items-center justify-between text-[12px] text-[#667085]">
               <span>
-                {walletSummary?.wallet_count ?? 0}{" "}
-                {(walletSummary?.wallet_count ?? 0) === 1 ? "Active wallet" : "Active wallets"}
+                {walletsList.length}{" "}
+                {walletsList.length === 1 ? "Active wallet" : "Active wallets"}
               </span>
               <span className="font-medium text-[#344054]">
-                {walletSummary?.target_wallet_count ?? 0}{" "}
-                {(walletSummary?.target_wallet_count ?? 0) === 1
+                {dashboardSummary?.target_wallet_count ?? 0}{" "}
+                {(dashboardSummary?.target_wallet_count ?? 0) === 1
                   ? "Target wallet"
                   : "Target wallets"}
               </span>
@@ -667,6 +706,7 @@ export function DashboardPage() {
             <CashFlowChart
               availableBalanceKobo={availableBalanceKobo}
               incomingPayments={recentPayments}
+              monthlyCashflow={dashboardSummary?.monthly_cashflow}
               hideBalances={hideBalances}
             />
 
@@ -766,46 +806,54 @@ export function DashboardPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredActivities.slice(0, 5).map((item) => (
-                        <tr
-                          key={item.id}
-                          onClick={() => navigate("/salary-account")}
-                          className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
-                        >
-                          <td className="py-3 pl-3">
-                            <span className="inline-block h-3.5 w-3.5 rounded-[4px] border border-[#D0D5DD] bg-[#FFFFFF]" />
-                          </td>
-                          <td className="py-3 pr-4 font-medium text-[#101828]">
-                            <span className="inline-flex items-center gap-2">
-                              <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F0F9FF] text-[11px] font-semibold text-[#249AF3]">
-                                ₦
+                      filteredActivities.slice(0, 5).map((item) => {
+                        const amountPrefix = item.is_internal_transfer
+                          ? ""
+                          : item.is_inflow_to_customer
+                          ? "+"
+                          : "-";
+                        const amountColor = item.is_internal_transfer
+                          ? "text-[#14233C]"
+                          : item.is_inflow_to_customer
+                          ? "text-[#249AF3]"
+                          : "text-[#14233C]";
+                        return (
+                          <tr
+                            key={item.id}
+                            onClick={() => navigate(`/transactions/${item.id}`)}
+                            className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
+                          >
+                            <td className="py-3 pl-3">
+                              <span className="inline-block h-3.5 w-3.5 rounded-[4px] border border-[#D0D5DD] bg-[#FFFFFF]" />
+                            </td>
+                            <td className="py-3 pr-4 font-medium text-[#101828]">
+                              <span className="inline-flex items-center gap-2">
+                                <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#F0F9FF] text-[11px] font-semibold text-[#249AF3]">
+                                  ₦
+                                </span>
+                                <span>{item.category_or_destination}</span>
                               </span>
-                              <span>
-                                {item.sender_name ||
-                                  item.narration ||
-                                  "Salary Account Deposit"}
+                            </td>
+                            <td className="py-3 pr-4">
+                              <span className="inline-flex items-center rounded-[6px] border border-[#EAECF0] bg-[#FFFFFF] px-2 py-0.5 text-[11.5px] font-medium text-[#344054]">
+                                {item.transaction_type_label}
                               </span>
-                            </span>
-                          </td>
-                          <td className="py-3 pr-4">
-                            <span className="inline-flex items-center rounded-[6px] border border-[#EAECF0] bg-[#FFFFFF] px-2 py-0.5 text-[11.5px] font-medium text-[#344054]">
-                              Salary
-                            </span>
-                          </td>
-                          <td className="py-3 pr-4 whitespace-nowrap text-[#475467]">
-                            {formatShortDate(item.occurred_at)}
-                          </td>
-                          <td className="py-3 pr-4 whitespace-nowrap">
-                            <ActivityStatusBadge status={item.status} />
-                          </td>
-                          <td className="py-3 pr-3 text-right font-semibold whitespace-nowrap text-[#249AF3] tabular-nums">
-                            {hideBalances ? "••••••" : `+${item.formatted_amount}`}
-                          </td>
-                          <td className="py-3 pr-2 text-right">
-                            <ChevronRightIcon />
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap text-[#475467]">
+                              {formatShortDate(item.occurred_at)}
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <ActivityStatusBadge status={item.status} />
+                            </td>
+                            <td className={`py-3 pr-3 text-right font-semibold whitespace-nowrap tabular-nums ${amountColor}`}>
+                              {hideBalances ? "••••••" : `${amountPrefix}${item.formatted_amount}`}
+                            </td>
+                            <td className="py-3 pr-2 text-right">
+                              <ChevronRightIcon />
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -820,40 +868,47 @@ export function DashboardPage() {
                       : "No salary deposits or split entries recorded yet."}
                   </p>
                 ) : (
-                  filteredActivities.slice(0, 5).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => navigate("/salary-account")}
-                      className="flex w-full cursor-pointer items-center justify-between rounded-[12px] border border-[#EAECF0] bg-[#FFFFFF] px-3.5 py-3 text-left"
-                    >
-                      <div className="min-w-0 pr-3">
-                        <p className="m-0 truncate text-[13.5px] font-medium text-[#101828]">
-                          {item.sender_name || item.narration || "Salary Deposit"}
-                        </p>
-                        <p className="mt-0.5 mb-0 text-[12px] text-[#667085]">
-                          {formatShortDate(item.occurred_at)}
-                        </p>
-                      </div>
-                      <div className="flex shrink-0 flex-col items-end gap-1">
-                        <span className="text-[13.5px] font-semibold text-[#249AF3] tabular-nums">
-                          {hideBalances ? "••••••" : `+${item.formatted_amount}`}
-                        </span>
-                        <ActivityStatusBadge status={item.status} />
-                      </div>
-                    </button>
-                  ))
+                  filteredActivities.slice(0, 5).map((item) => {
+                    const amountPrefix = item.is_internal_transfer
+                      ? ""
+                      : item.is_inflow_to_customer
+                      ? "+"
+                      : "-";
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => navigate(`/transactions/${item.id}`)}
+                        className="flex w-full cursor-pointer items-center justify-between rounded-[12px] border border-[#EAECF0] bg-[#FFFFFF] px-3.5 py-3 text-left"
+                      >
+                        <div className="min-w-0 pr-3">
+                          <p className="m-0 truncate text-[13.5px] font-medium text-[#101828]">
+                            {item.category_or_destination}
+                          </p>
+                          <p className="mt-0.5 mb-0 text-[12px] text-[#667085]">
+                            {item.transaction_type_label} · {formatShortDate(item.occurred_at)}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <span className="text-[13.5px] font-semibold text-[#249AF3] tabular-nums">
+                            {hideBalances ? "••••••" : `${amountPrefix}${item.formatted_amount}`}
+                          </span>
+                          <ActivityStatusBadge status={item.status} />
+                        </div>
+                      </button>
+                    );
+                  })
                 )}
               </div>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-1 text-[12.5px]">
                 <span className="text-[#667085]">
                   Showing {Math.min(5, filteredActivities.length)} of{" "}
-                  {recentPayments.length} activity entries
+                  {recentTransactions.length} activity entries
                 </span>
                 <button
                   type="button"
-                  onClick={() => navigate("/salary-account")}
+                  onClick={() => navigate("/transactions")}
                   className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 font-medium text-[#249AF3] hover:text-[#1A8CE3]"
                 >
                   <span>View Full Ledger</span>
@@ -866,9 +921,9 @@ export function DashboardPage() {
           {/* Right 4 columns: Salary Partition donut + Wallets */}
           <div className="space-y-5 lg:col-span-4">
             <SalaryPartitionDonut
-              remainingKobo={availableBalanceKobo}
-              walletsAllocatedKobo={0}
-              beneficiariesAllocatedKobo={0}
+              remainingKobo={dashboardSummary?.remaining_salary_kobo ?? availableBalanceKobo}
+              walletsAllocatedKobo={dashboardSummary?.wallets_allocated_kobo ?? 0}
+              beneficiariesAllocatedKobo={dashboardSummary?.beneficiaries_allocated_kobo ?? 0}
               hideBalances={hideBalances}
               onSeeRules={() => navigate("/split-rules")}
             />
@@ -896,7 +951,7 @@ export function DashboardPage() {
               </div>
 
               <div className="mt-4 space-y-2.5">
-                {!walletSummary || walletSummary.wallets.length === 0 ? (
+                {walletsList.length === 0 ? (
                   <div className="rounded-[14px] border border-dashed border-[#D0D5DD] bg-[#F9FAFB] px-4 py-6 text-center">
                     <p className="m-0 text-[13.5px] font-medium text-[#344054]">
                       No wallets created yet
@@ -913,7 +968,7 @@ export function DashboardPage() {
                     </button>
                   </div>
                 ) : (
-                  walletSummary.wallets.slice(0, 3).map((wallet) => {
+                  walletsList.slice(0, 3).map((wallet) => {
                     const style = WALLET_CATEGORY_STYLE[wallet.category];
                     return (
                       <button

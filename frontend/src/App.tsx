@@ -16,6 +16,8 @@ import { SplitExecutionDetailPage } from "./pages/SplitExecutionDetailPage";
 import { SplitRuleDetailPage } from "./pages/SplitRuleDetailPage";
 import { SplitRuleFormPage } from "./pages/SplitRuleFormPage";
 import { SplitRulesPage } from "./pages/SplitRulesPage";
+import { TransactionDetailPage } from "./pages/TransactionDetailPage";
+import { TransactionsPage } from "./pages/TransactionsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
 import { WalletCreatePage } from "./pages/WalletCreatePage";
 import { WalletDetailPage } from "./pages/WalletDetailPage";
@@ -208,6 +210,22 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <SplitExecutionDetailPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/transactions"
+            element={
+              <RequireVerifiedAuth>
+                <TransactionsPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/transactions/:transactionId"
+            element={
+              <RequireVerifiedAuth>
+                <TransactionDetailPage />
               </RequireVerifiedAuth>
             }
           />

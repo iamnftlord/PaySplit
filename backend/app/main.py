@@ -18,6 +18,11 @@ from app.api.routes.beneficiaries import router as beneficiaries_router
 from app.api.routes.kyc import router as kyc_router
 from app.api.routes.mock_termii import router as mock_termii_router
 from app.api.routes.profile import router as profile_router
+from app.api.routes.reporting import (
+    dashboard_router,
+    statements_router,
+    transactions_router,
+)
 from app.api.routes.salary import router as salary_router
 from app.api.routes.salary import webhooks_router as payment_webhooks_router
 from app.api.routes.split_executions import router as split_executions_router
@@ -139,6 +144,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(beneficiaries_router)
     application.include_router(split_rules_router)
     application.include_router(split_executions_router)
+    application.include_router(dashboard_router)
+    application.include_router(transactions_router)
+    application.include_router(statements_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 
