@@ -119,3 +119,42 @@ def decode_access_token(token: str, settings: Settings) -> uuid.UUID:
     if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Unexpected token type.")
     return uuid.UUID(str(payload["sub"]))
+
+
+def create_admin_access_token(
+    admin_id: uuid.UUID,
+    role: str,
+    settings: Settings,
+) -> tuple[str, int]:
+    """Create a signed admin-scoped JWT strictly separate from customer tokens."""
+    now = datetime.now(UTC)
+    expires_delta = timedelta(minutes=settings.access_token_expire_minutes)
+    expires_at = now + expires_delta
+
+    payload = {
+        "sub": str(admin_id),
+        "type": "admin_access",
+        "role": role,
+        "jti": str(uuid.uuid4()),
+        "iat": now,
+        "exp": expires_at,
+    }
+    token = jwt.encode(
+        payload,
+        settings.jwt_secret_key,
+        algorithm=settings.jwt_algorithm,
+    )
+    return token, int(expires_delta.total_seconds())
+
+
+def decode_admin_access_token(token: str, settings: Settings) -> uuid.UUID:
+    """Decode and validate an admin-only JWT; rejects customer access tokens."""
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"require": ["sub", "exp", "iat", "type", "role"]},
+    )
+    if payload.get("type") != "admin_access":
+        raise jwt.InvalidTokenError("Unexpected token type for admin access.")
+    return uuid.UUID(str(payload["sub"]))

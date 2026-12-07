@@ -352,6 +352,8 @@ def process_incoming_payment_webhook(
     payment_provider: PaymentProvider,
     settings: Settings,
     email_sender: "EmailSender | None" = None,
+    is_admin_test: bool = False,
+    provider_env: str | None = None,
 ) -> IncomingPaymentWebhookResult:
     """Verify and process an incoming payment webhook idempotently via the double-entry ledger."""
     # Let ProviderAuthError / ProviderValidationError bubble to route handler for 401/400.
@@ -506,6 +508,8 @@ def process_incoming_payment_webhook(
             "sender_name": event.sender_name,
             "sender_bank": event.sender_bank,
             "account_number": event.account_number,
+            "is_admin_test": is_admin_test,
+            "provider_env": provider_env or settings.payment_provider,
         },
         auto_commit=False,
     )
@@ -523,6 +527,8 @@ def process_incoming_payment_webhook(
         narration=event.narration,
         sender_name=event.sender_name,
         sender_bank=event.sender_bank,
+        is_admin_test=is_admin_test,
+        provider_env=provider_env or settings.payment_provider,
         occurred_at=event.occurred_at,
         confirmed_at=now if event.status == IncomingPaymentStatus.CONFIRMED else None,
         raw_payload=event.raw_payload,

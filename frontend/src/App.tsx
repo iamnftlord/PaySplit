@@ -1,6 +1,15 @@
 import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { AdminAuthProvider, useAdminAuth } from "./context/AdminAuthContext";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { AdminAuditLogsPage } from "./pages/admin/AdminAuditLogsPage";
+import { AdminLoginPage } from "./pages/admin/AdminLoginPage";
+import { AdminOverviewPage } from "./pages/admin/AdminOverviewPage";
+import { AdminPayinToolPage } from "./pages/admin/AdminPayinToolPage";
+import { AdminSettingsPage } from "./pages/admin/AdminSettingsPage";
+import { AdminTransactionsPage } from "./pages/admin/AdminTransactionsPage";
+import { AdminUserDetailPage } from "./pages/admin/AdminUserDetailPage";
+import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { BeneficiariesPage } from "./pages/BeneficiariesPage";
 import { BeneficiaryCreatePage } from "./pages/BeneficiaryCreatePage";
@@ -60,6 +69,28 @@ function RequireVerifiedAuth({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function RequireAdminAuth({ children }: { children: ReactNode }) {
+  const { token, admin, initializing } = useAdminAuth();
+
+  if (initializing) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#0B1120] px-4 font-sans">
+        <section className="w-full max-w-[400px] rounded-[20px] border border-[#1E293B] bg-[#FFFFFF] p-6 text-center shadow-xs">
+          <p className="m-0 text-[14px] font-medium text-[#475467]">
+            Loading PaySplit Admin Console...
+          </p>
+        </section>
+      </main>
+    );
+  }
+
+  if (!token || !admin) {
+    return <Navigate to="/admin/login" replace />;
+  }
+
+  return <>{children}</>;
+}
+
 function DefaultRedirect() {
   const { token, user, initializing } = useAuth();
   if (initializing) return null;
@@ -72,9 +103,68 @@ function DefaultRedirect() {
 export default function App() {
   return (
     <BrowserRouter>
-      <AuthProvider>
-        <Routes>
-          <Route path="/" element={<LandingPage />} />
+      <AdminAuthProvider>
+        <AuthProvider>
+          <Routes>
+            <Route path="/admin/login" element={<AdminLoginPage />} />
+            <Route
+              path="/admin"
+              element={
+                <RequireAdminAuth>
+                  <AdminOverviewPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/users"
+              element={
+                <RequireAdminAuth>
+                  <AdminUsersPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/users/:userId"
+              element={
+                <RequireAdminAuth>
+                  <AdminUserDetailPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/transactions"
+              element={
+                <RequireAdminAuth>
+                  <AdminTransactionsPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/pay-in"
+              element={
+                <RequireAdminAuth>
+                  <AdminPayinToolPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/audit-logs"
+              element={
+                <RequireAdminAuth>
+                  <AdminAuditLogsPage />
+                </RequireAdminAuth>
+              }
+            />
+            <Route
+              path="/admin/settings"
+              element={
+                <RequireAdminAuth>
+                  <AdminSettingsPage />
+                </RequireAdminAuth>
+              }
+            />
+
+            <Route path="/" element={<LandingPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/verify-email" element={<VerifyEmailPage />} />
           <Route path="/login" element={<LoginPage />} />
@@ -238,9 +328,10 @@ export default function App() {
               </RequireVerifiedAuth>
             }
           />
-          <Route path="*" element={<DefaultRedirect />} />
-        </Routes>
-      </AuthProvider>
+            <Route path="*" element={<DefaultRedirect />} />
+          </Routes>
+        </AuthProvider>
+      </AdminAuthProvider>
     </BrowserRouter>
   );
 }

@@ -9,7 +9,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.core.database import get_db
-from app.core.security import decode_access_token
+from app.core.security import decode_access_token, decode_admin_access_token
+from app.models.admin import AdminUser
 from app.models.user import User
 from app.services.kyc import get_or_none_kyc_record, is_kyc_fully_approved
 
@@ -44,6 +45,36 @@ def get_current_user(
             detail="This PaySplit account has been closed.",
         )
     return user
+
+
+def get_current_admin(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> AdminUser:
+    """Authenticate an administrator from a Bearer admin-scoped JWT; rejects customers."""
+    unauthorized = HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Admin authentication credentials are missing or invalid.",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise unauthorized
+
+    try:
+        admin_id = decode_admin_access_token(credentials.credentials, settings)
+    except (jwt.PyJWTError, ValueError):
+        raise unauthorized from None
+
+    admin = db.get(AdminUser, admin_id)
+    if admin is None:
+        raise unauthorized
+    if not admin.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This administrator account is disabled.",
+        )
+    return admin
 
 
 def require_verified_email(

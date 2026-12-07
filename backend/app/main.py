@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api.routes.admin import router as admin_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.beneficiaries import banks_router
 from app.api.routes.beneficiaries import router as beneficiaries_router
@@ -150,6 +151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(statements_router)
     application.include_router(settings_router)
     application.include_router(notifications_router)
+    application.include_router(admin_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 

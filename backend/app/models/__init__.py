@@ -1,5 +1,11 @@
 """SQLAlchemy ORM models package."""
 
+from app.models.admin import (
+    AdminAuditLog,
+    AdminPasswordReset,
+    AdminPayinRun,
+    AdminUser,
+)
 from app.models.beneficiary import Beneficiary
 from app.models.email_verification import EmailVerification
 from app.models.kyc_record import KycRecord
@@ -12,6 +18,10 @@ from app.models.user import User
 from app.models.wallet import Wallet
 
 __all__ = [
+    "AdminAuditLog",
+    "AdminPasswordReset",
+    "AdminPayinRun",
+    "AdminUser",
     "Beneficiary",
     "EmailVerification",
     "IncomingPayment",

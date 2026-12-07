@@ -137,6 +137,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       "/health": createApiProxy(),
+      "/admin": createApiProxy(true),
       "/auth": createApiProxy(),
       "/profile": createApiProxy(true),
       "/kyc": createApiProxy(true),

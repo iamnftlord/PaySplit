@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, Optional
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -167,6 +168,12 @@ class IncomingPayment(Base):
     narration: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     sender_name: Mapped[Optional[str]] = mapped_column(String(150), nullable=True)
     sender_bank: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    is_admin_test: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default="false"
+    )
+    provider_env: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="mock", server_default="mock"
+    )
     occurred_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False
     )
