@@ -449,10 +449,47 @@ export function SplitRuleDetailPage() {
                   {detail.execution_history.length} executions
                 </span>
               </div>
-              <div className="mt-4 rounded-[14px] border border-dashed border-[#EAECF0] py-10 text-center text-[13.5px] text-[#667085]">
-                No salary split executions recorded for this rule yet. Automated &amp; manual
-                execution starts in Phase 9.
-              </div>
+
+              {detail.execution_history.length === 0 ? (
+                <div className="mt-4 rounded-[14px] border border-dashed border-[#EAECF0] py-10 text-center text-[13.5px] text-[#667085]">
+                  No salary split executions recorded for this rule yet.
+                </div>
+              ) : (
+                <div className="mt-4 space-y-2.5">
+                  {detail.execution_history.map((entry) => (
+                    <button
+                      key={entry.execution_id}
+                      type="button"
+                      onClick={() => navigate(`/split-executions/${entry.execution_id}`)}
+                      className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#EAECF0] bg-[#F8FAFC] px-4 py-3 text-left text-[13px] transition-colors hover:border-[#D0D5DD]"
+                    >
+                      <div>
+                        <span className="font-mono font-semibold text-[#101828]">
+                          {entry.execution_ref}
+                        </span>
+                        <p className="mt-0.5 mb-0 text-[12px] text-[#667085]">
+                          {formatDateTime(entry.executed_at)} • Requested ₦
+                          {(entry.requested_amount_kobo / 100).toLocaleString("en-NG", {
+                            minimumFractionDigits: 2,
+                          })}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="font-semibold text-[#101828] tabular-nums">
+                          ₦
+                          {(entry.actual_amount_kobo / 100).toLocaleString("en-NG", {
+                            minimumFractionDigits: 2,
+                          })}
+                        </span>
+                        <span className="rounded-full bg-[#FFFFFF] px-2.5 py-0.5 text-[11.5px] font-medium capitalize text-[#344054]">
+                          {entry.status}
+                        </span>
+                        <span className="font-medium text-[#249AF3]">Open →</span>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
             </section>
           </>
         )}

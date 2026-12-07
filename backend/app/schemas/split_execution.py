@@ -9,6 +9,18 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, field_validator
 
 
+class SplitExecutionSourcePaymentSummary(BaseModel):
+    """Confirmed incoming salary deposit that triggered an automatic split."""
+
+    id: uuid.UUID
+    provider_ref: str
+    amount_kobo: int
+    formatted_amount: str
+    sender_name: str | None = None
+    sender_bank: str | None = None
+    occurred_at: datetime
+
+
 class SplitExecutionItemRead(BaseModel):
     """Serialized per-rule execution breakdown item."""
 
@@ -21,6 +33,7 @@ class SplitExecutionItemRead(BaseModel):
     destination_name: str
     destination_detail: str | None = None
     method: Literal["fixed", "percentage"]
+    formatted_rule_value: str | None = None
     priority: int
     requested_amount_kobo: int
     formatted_requested_amount: str
@@ -30,6 +43,9 @@ class SplitExecutionItemRead(BaseModel):
     status: Literal["successful", "pending", "failed", "skipped"]
     reason: str | None = None
     ledger_transaction_id: uuid.UUID | None = None
+    transaction_reference: str | None = None
+    transaction_status: str | None = None
+    receipt_available: bool = False
     provider_ref: str | None = None
     retry_count: int
     last_attempt_at: datetime | None = None
@@ -43,6 +59,7 @@ class SplitExecutionRead(BaseModel):
     id: uuid.UUID
     execution_ref: str
     source_payment_id: uuid.UUID | None = None
+    source_payment: SplitExecutionSourcePaymentSummary | None = None
     trigger_type: Literal["automatic", "manual"]
     status: Literal["processing", "successful", "partially_completed", "failed", "pending"]
     currency: str

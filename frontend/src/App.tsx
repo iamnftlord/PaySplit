@@ -12,6 +12,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { ProfileSetupPage } from "./pages/ProfileSetupPage";
 import { RegisterPage } from "./pages/RegisterPage";
 import { SalaryAccountPage } from "./pages/SalaryAccountPage";
+import { SplitExecutionDetailPage } from "./pages/SplitExecutionDetailPage";
 import { SplitRuleDetailPage } from "./pages/SplitRuleDetailPage";
 import { SplitRuleFormPage } from "./pages/SplitRuleFormPage";
 import { SplitRulesPage } from "./pages/SplitRulesPage";
@@ -199,6 +200,14 @@ export default function App() {
             element={
               <RequireVerifiedAuth>
                 <SplitRuleFormPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
+            path="/split-executions/:executionId"
+            element={
+              <RequireVerifiedAuth>
+                <SplitExecutionDetailPage />
               </RequireVerifiedAuth>
             }
           />

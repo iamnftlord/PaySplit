@@ -13,6 +13,16 @@ export type SplitExecutionItemStatus =
   | "failed"
   | "skipped";
 
+export interface SplitExecutionSourcePaymentSummary {
+  id: string;
+  provider_ref: string;
+  amount_kobo: number;
+  formatted_amount: string;
+  sender_name: string | null;
+  sender_bank: string | null;
+  occurred_at: string;
+}
+
 export interface SplitExecutionItemRead {
   id: string;
   split_rule_id: string | null;
@@ -23,6 +33,7 @@ export interface SplitExecutionItemRead {
   destination_name: string;
   destination_detail: string | null;
   method: "fixed" | "percentage";
+  formatted_rule_value: string | null;
   priority: number;
   requested_amount_kobo: number;
   formatted_requested_amount: string;
@@ -32,6 +43,9 @@ export interface SplitExecutionItemRead {
   status: SplitExecutionItemStatus;
   reason: string | null;
   ledger_transaction_id: string | null;
+  transaction_reference: string | null;
+  transaction_status: string | null;
+  receipt_available: boolean;
   provider_ref: string | null;
   retry_count: number;
   last_attempt_at: string | null;
@@ -43,6 +57,7 @@ export interface SplitExecutionRead {
   id: string;
   execution_ref: string;
   source_payment_id: string | null;
+  source_payment: SplitExecutionSourcePaymentSummary | null;
   trigger_type: SplitTriggerType;
   status: SplitExecutionStatus;
   currency: string;
@@ -111,11 +126,19 @@ export interface RunNowConfirmResponse {
 
 export function fetchSplitExecutions(
   token: string,
-  limit = 25,
+  options?: { limit?: number; status?: string; trigger_type?: string },
   signal?: AbortSignal
 ): Promise<SplitExecutionListResponse> {
+  const params = new URLSearchParams();
+  params.set("limit", String(options?.limit ?? 25));
+  if (options?.status && options.status !== "all") {
+    params.set("status", options.status);
+  }
+  if (options?.trigger_type && options.trigger_type !== "all") {
+    params.set("trigger_type", options.trigger_type);
+  }
   return apiRequest<SplitExecutionListResponse>(
-    `/split-executions?limit=${limit}`,
+    `/split-executions?${params.toString()}`,
     { token, signal }
   );
 }

@@ -23,6 +23,7 @@ from app.services.split_engine import (
     SplitExecutionNotFoundError,
     SplitExecutionOwnershipError,
     SplitExecutionPreconditionError,
+    SplitExecutionValidationError,
     confirm_manual_split,
     get_split_execution_detail,
     list_split_executions,
@@ -50,6 +51,11 @@ def _raise_execution_http_error(exc: Exception) -> None:
             status_code=status.HTTP_409_CONFLICT,
             detail=str(exc),
         ) from exc
+    if isinstance(exc, SplitExecutionValidationError):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
     raise exc
 
 
@@ -60,11 +66,23 @@ def _raise_execution_http_error(exc: Exception) -> None:
 )
 def list_split_executions_route(
     limit: int = Query(default=25, ge=1, le=100),
+    status_filter: str | None = Query(default=None, alias="status", max_length=32),
+    trigger_type: str | None = Query(default=None, max_length=16),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_verified_email),
 ) -> SplitExecutionListResponse:
     """List automatic and manual split executions for the authenticated user."""
-    return list_split_executions(db, user=current_user, limit=limit)
+    try:
+        return list_split_executions(
+            db,
+            user=current_user,
+            limit=limit,
+            status_filter=status_filter,
+            trigger_filter=trigger_type,
+        )
+    except SplitExecutionValidationError as exc:
+        _raise_execution_http_error(exc)
+        raise  # pragma: no cover
 
 
 @router.get(

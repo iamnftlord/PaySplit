@@ -15,6 +15,8 @@ from app.models.beneficiary import Beneficiary
 from app.models.ledger import LedgerTransaction
 from app.models.salary import IncomingPayment, SalaryAccount
 from app.models.split_execution import (
+    VALID_SPLIT_EXECUTION_STATUSES,
+    VALID_SPLIT_TRIGGERS,
     SplitExecution,
     SplitExecutionItem,
     SplitTriggerType,
@@ -38,7 +40,9 @@ from app.schemas.split_execution import (
     SplitExecutionItemRead,
     SplitExecutionListResponse,
     SplitExecutionRead,
+    SplitExecutionSourcePaymentSummary,
 )
+from app.schemas.split_rule import format_percentage_from_bps
 from app.services.beneficiaries import mask_account_number
 from app.services.kyc import get_or_none_kyc_record, is_kyc_fully_approved
 from app.services.ledger import (
@@ -80,6 +84,10 @@ class SplitExecutionPreconditionError(SplitExecutionError):
     """Raised when KYC or active salary account preconditions are unmet."""
 
 
+class SplitExecutionValidationError(SplitExecutionError):
+    """Raised on invalid split execution query parameters."""
+
+
 def _generate_execution_ref() -> str:
     return f"PS-SPLIT-{uuid.uuid4().hex[:14].upper()}"
 
@@ -119,6 +127,12 @@ def _snapshot_destination(
 
 
 def _serialize_item(item: SplitExecutionItem) -> SplitExecutionItemRead:
+    linked_tx = item.ledger_transaction
+    if item.method == "fixed":
+        formatted_rule_val = format_kobo_as_ngn(item.value)
+    else:
+        formatted_rule_val = f"{format_percentage_from_bps(item.value)}%"
+
     return SplitExecutionItemRead(
         id=item.id,
         split_rule_id=item.split_rule_id,
@@ -129,6 +143,7 @@ def _serialize_item(item: SplitExecutionItem) -> SplitExecutionItemRead:
         destination_name=item.destination_name_snapshot,
         destination_detail=item.destination_detail_snapshot,
         method=item.method,  # type: ignore[arg-type]
+        formatted_rule_value=formatted_rule_val,
         priority=item.priority,
         requested_amount_kobo=item.requested_amount_kobo,
         formatted_requested_amount=format_kobo_as_ngn(item.requested_amount_kobo),
@@ -138,6 +153,11 @@ def _serialize_item(item: SplitExecutionItem) -> SplitExecutionItemRead:
         status=item.status,  # type: ignore[arg-type]
         reason=item.reason,
         ledger_transaction_id=item.ledger_transaction_id,
+        transaction_reference=linked_tx.reference if linked_tx is not None else None,
+        transaction_status=linked_tx.status if linked_tx is not None else None,
+        receipt_available=bool(
+            item.status == "successful" and item.ledger_transaction_id is not None
+        ),
         provider_ref=item.provider_ref,
         retry_count=item.retry_count,
         last_attempt_at=item.last_attempt_at,
@@ -151,10 +171,25 @@ def _serialize_execution(execution: SplitExecution) -> SplitExecutionRead:
         execution.items,
         key=lambda i: (i.priority, i.created_at, str(i.id)),
     )
+    src = execution.source_payment
+    source_summary = (
+        SplitExecutionSourcePaymentSummary(
+            id=src.id,
+            provider_ref=src.provider_ref,
+            amount_kobo=src.amount_kobo,
+            formatted_amount=format_kobo_as_ngn(src.amount_kobo),
+            sender_name=src.sender_name,
+            sender_bank=src.sender_bank,
+            occurred_at=src.occurred_at,
+        )
+        if src is not None
+        else None
+    )
     return SplitExecutionRead(
         id=execution.id,
         execution_ref=execution.execution_ref,
         source_payment_id=execution.source_payment_id,
+        source_payment=source_summary,
         trigger_type=execution.trigger_type,  # type: ignore[arg-type]
         status=execution.status,  # type: ignore[arg-type]
         currency=execution.currency,
@@ -629,7 +664,7 @@ def _persist_and_run_plan(
     db.refresh(execution)
     return db.scalar(
         select(SplitExecution)
-        .options(selectinload(SplitExecution.items))
+        .options(*_execution_load_options())
         .where(SplitExecution.id == execution.id)
     ) or execution
 
@@ -660,7 +695,7 @@ def trigger_automatic_split_for_payment(
 
     existing = db.scalar(
         select(SplitExecution)
-        .options(selectinload(SplitExecution.items))
+        .options(*_execution_load_options())
         .where(SplitExecution.source_payment_id == incoming_payment.id)
     )
     if existing is not None:
@@ -697,7 +732,7 @@ def trigger_automatic_split_for_payment(
     # Re-check under SalaryAccount row lock to protect against concurrent duplicate triggers
     existing_locked = db.scalar(
         select(SplitExecution)
-        .options(selectinload(SplitExecution.items))
+        .options(*_execution_load_options())
         .where(SplitExecution.source_payment_id == incoming_payment.id)
     )
     if existing_locked is not None:
@@ -729,7 +764,7 @@ def trigger_automatic_split_for_payment(
         db.rollback()
         return db.scalar(
             select(SplitExecution)
-            .options(selectinload(SplitExecution.items))
+            .options(*_execution_load_options())
             .where(SplitExecution.source_payment_id == incoming_payment.id)
         )
 
@@ -845,7 +880,7 @@ def _compute_manual_run_plan(
         if moved_back_tx is None:
             cycle_execs = db.scalars(
                 select(SplitExecution)
-                .options(selectinload(SplitExecution.items))
+                .options(*_execution_load_options())
                 .where(
                     SplitExecution.user_id == user.id,
                     (
@@ -985,7 +1020,7 @@ def confirm_manual_split(
     scoped_key = f"manual:{user.id}:{idempotency_key.strip()}"
     existing = db.scalar(
         select(SplitExecution)
-        .options(selectinload(SplitExecution.items))
+        .options(*_execution_load_options())
         .where(SplitExecution.idempotency_key == scoped_key)
     )
     if existing is not None:
@@ -1029,6 +1064,15 @@ def confirm_manual_split(
     )
 
 
+def _execution_load_options():
+    return (
+        selectinload(SplitExecution.source_payment),
+        selectinload(SplitExecution.items).selectinload(
+            SplitExecutionItem.ledger_transaction
+        ),
+    )
+
+
 def _get_owned_execution(
     db: Session,
     *,
@@ -1038,7 +1082,7 @@ def _get_owned_execution(
 ) -> SplitExecution:
     stmt = (
         select(SplitExecution)
-        .options(selectinload(SplitExecution.items))
+        .options(*_execution_load_options())
         .where(SplitExecution.id == execution_id)
     )
     if for_update:
@@ -1055,17 +1099,40 @@ def _get_owned_execution(
 
 
 def list_split_executions(
-    db: Session, *, user: User, limit: int = 25
+    db: Session,
+    *,
+    user: User,
+    limit: int = 25,
+    status_filter: str | None = None,
+    trigger_filter: str | None = None,
 ) -> SplitExecutionListResponse:
-    """List recent SplitExecutions for the authenticated user."""
+    """List recent SplitExecutions for the authenticated user with optional filters."""
+    stmt = (
+        select(SplitExecution)
+        .options(*_execution_load_options())
+        .where(SplitExecution.user_id == user.id)
+    )
+
+    if status_filter is not None and status_filter.strip():
+        candidate_status = status_filter.strip().lower()
+        if candidate_status != "all":
+            if candidate_status not in VALID_SPLIT_EXECUTION_STATUSES:
+                raise SplitExecutionValidationError(
+                    "Invalid status filter. Use: all, successful, partially_completed, pending, or failed."
+                )
+            stmt = stmt.where(SplitExecution.status == candidate_status)
+
+    if trigger_filter is not None and trigger_filter.strip():
+        candidate_trigger = trigger_filter.strip().lower()
+        if candidate_trigger != "all":
+            if candidate_trigger not in VALID_SPLIT_TRIGGERS:
+                raise SplitExecutionValidationError(
+                    "Invalid trigger_type filter. Use: all, automatic, or manual."
+                )
+            stmt = stmt.where(SplitExecution.trigger_type == candidate_trigger)
+
     rows = list(
-        db.scalars(
-            select(SplitExecution)
-            .options(selectinload(SplitExecution.items))
-            .where(SplitExecution.user_id == user.id)
-            .order_by(SplitExecution.created_at.desc())
-            .limit(limit)
-        ).all()
+        db.scalars(stmt.order_by(SplitExecution.created_at.desc()).limit(limit)).all()
     )
     return SplitExecutionListResponse(
         executions=[_serialize_execution(ex) for ex in rows],
