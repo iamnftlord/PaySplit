@@ -432,6 +432,16 @@ def process_incoming_payment_webhook(
         db.add(existing)
         db.commit()
         db.refresh(existing)
+
+        if event.status == IncomingPaymentStatus.CONFIRMED:
+            from app.services.split_engine import trigger_automatic_split_for_payment
+
+            trigger_automatic_split_for_payment(
+                db,
+                incoming_payment=existing,
+                payment_provider=payment_provider,
+            )
+
         updated_balance = get_account_balance(db, salary_account.ledger_account_id)
         return IncomingPaymentWebhookResult(
             payment=existing,
@@ -518,6 +528,16 @@ def process_incoming_payment_webhook(
 
     db.commit()
     db.refresh(payment)
+
+    if event.status == IncomingPaymentStatus.CONFIRMED:
+        from app.services.split_engine import trigger_automatic_split_for_payment
+
+        trigger_automatic_split_for_payment(
+            db,
+            incoming_payment=payment,
+            payment_provider=payment_provider,
+        )
+
     balance = get_account_balance(db, salary_account.ledger_account_id)
 
     if event.status == IncomingPaymentStatus.RECEIVED:

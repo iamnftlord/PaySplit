@@ -2,6 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ApiError } from "../api/client";
 import {
+  fetchSplitExecutions,
+  reconcileSplitExecution,
+  retrySplitExecutionItem,
+  type SplitExecutionRead,
+} from "../api/splitExecutions";
+import {
   fetchSplitRules,
   pauseSplitRule,
   resumeSplitRule,
@@ -10,6 +16,7 @@ import {
   type SplitRuleRead,
 } from "../api/splitRules";
 import { AppTopNav } from "../components/AppTopNav";
+import { RunNowModal } from "../components/RunNowModal";
 import { useAuth } from "../context/AuthContext";
 
 interface SplitRulesLocationState {
@@ -55,8 +62,11 @@ export function SplitRulesPage() {
 
   const [filter, setFilter] = useState<SplitRuleFilter>("all");
   const [data, setData] = useState<SplitRuleListResponse | null>(null);
+  const [executions, setExecutions] = useState<SplitExecutionRead[]>([]);
+  const [runNowOpen, setRunNowOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [busyExecId, setBusyExecId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(initialNotice);
 
@@ -68,9 +78,13 @@ export function SplitRulesPage() {
       }
       setLoading(true);
       try {
-        const res = await fetchSplitRules(token, filter, signal);
+        const [res, execRes] = await Promise.all([
+          fetchSplitRules(token, filter, signal),
+          fetchSplitExecutions(token, 10, signal),
+        ]);
         if (!signal?.aborted) {
           setData(res);
+          setExecutions(execRes.executions);
           setError(null);
         }
       } catch (err) {
@@ -86,6 +100,40 @@ export function SplitRulesPage() {
     },
     [token, filter]
   );
+
+  async function handleReconcile(execId: string) {
+    if (!token) return;
+    setError(null);
+    setBusyExecId(execId);
+    try {
+      const updated = await reconcileSplitExecution(token, execId);
+      setExecutions((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+      setNotice(`Reconciled execution ${updated.execution_ref} (${updated.status.replace("_", " ")}).`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Unable to reconcile split execution."
+      );
+    } finally {
+      setBusyExecId(null);
+    }
+  }
+
+  async function handleRetryItem(execId: string, itemId: string) {
+    if (!token) return;
+    setError(null);
+    setBusyExecId(itemId);
+    try {
+      const updated = await retrySplitExecutionItem(token, itemId);
+      setExecutions((prev) => prev.map((e) => (e.id === execId ? updated : e)));
+      setNotice(`Retried transfer inside ${updated.execution_ref} (${updated.status.replace("_", " ")}).`);
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Unable to retry transfer item."
+      );
+    } finally {
+      setBusyExecId(null);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -154,6 +202,13 @@ export function SplitRulesPage() {
               className="inline-flex h-[42px] cursor-pointer items-center rounded-[12px] border border-white/20 bg-white/5 px-4 text-[13.5px] font-medium text-[#FFFFFF] transition-colors hover:bg-white/10"
             >
               Back to Dashboard
+            </button>
+            <button
+              type="button"
+              onClick={() => setRunNowOpen(true)}
+              className="inline-flex h-[42px] cursor-pointer items-center rounded-[12px] border border-[#38BDF8]/50 bg-[#0C2B46] px-4 text-[13.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#12395B]"
+            >
+              Run Now
             </button>
             <button
               type="button"
@@ -388,7 +443,132 @@ export function SplitRulesPage() {
             })}
           </div>
         )}
+
+        {/* Recent Split Executions (FR-18 / FR-19 live execution results) */}
+        {executions.length > 0 && (
+          <section
+            aria-label="Recent split executions"
+            className="rounded-[20px] border border-[#EAECF0] bg-[#FFFFFF] p-6 shadow-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-[16px] font-semibold text-[#101828]">
+                Recent Split Executions
+              </h2>
+              <span className="text-[12.5px] text-[#667085]">
+                Latest {executions.length} run(s)
+              </span>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {executions.map((ex) => (
+                <div
+                  key={ex.id}
+                  className="rounded-[14px] border border-[#EAECF0] bg-[#F8FAFC] p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[13px] font-semibold text-[#101828]">
+                          {ex.execution_ref}
+                        </span>
+                        <span className="rounded-full bg-[#E0F2FE] px-2 py-0.5 text-[11px] font-medium capitalize text-[#0369A1]">
+                          {ex.trigger_type}
+                        </span>
+                        <span
+                          className={[
+                            "rounded-full px-2 py-0.5 text-[11px] font-medium capitalize",
+                            ex.status === "successful"
+                              ? "bg-[#ECFDF3] text-[#067647]"
+                              : ex.status === "pending" ||
+                                  ex.status === "partially_completed"
+                                ? "bg-[#FFFAEB] text-[#B54708]"
+                                : "bg-[#FEF2F2] text-[#B42318]",
+                          ].join(" ")}
+                        >
+                          {ex.status.replace(/_/g, " ")}
+                        </span>
+                      </div>
+                      <p className="mt-1 mb-0 text-[12.5px] text-[#475467]">
+                        Wallets: <strong>{ex.formatted_total_wallet_allocated}</strong> •
+                        Beneficiaries:{" "}
+                        <strong>{ex.formatted_total_beneficiary_allocated}</strong> •
+                        Remaining Salary: <strong>{ex.formatted_remaining_salary}</strong>
+                      </p>
+                    </div>
+
+                    {ex.status === "pending" && (
+                      <button
+                        type="button"
+                        disabled={busyExecId === ex.id}
+                        onClick={() => void handleReconcile(ex.id)}
+                        className="h-[34px] cursor-pointer rounded-[9px] border border-[#F59E0B] bg-[#FFFFFF] px-3 text-[12px] font-semibold text-[#93370D] hover:bg-[#FFFBEB] disabled:opacity-50"
+                      >
+                        {busyExecId === ex.id ? "Reconciling..." : "Reconcile Pending"}
+                      </button>
+                    )}
+                  </div>
+
+                  {ex.items.length > 0 && (
+                    <div className="mt-3 space-y-1.5 border-t border-[#EAECF0] pt-3">
+                      {ex.items.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 text-[12.5px]"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-medium text-[#101828]">
+                              P{item.priority} • {item.rule_name}
+                            </span>{" "}
+                            <span className="text-[#667085]">
+                              ({item.destination_name})
+                            </span>
+                            {item.reason && (
+                              <span className="ml-2 text-[11.5px] text-[#B54708]">
+                                — {item.reason}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2.5">
+                            <span className="font-semibold text-[#101828] tabular-nums">
+                              {item.formatted_actual_amount}
+                            </span>
+                            <span className="capitalize text-[#475467]">
+                              {item.status}
+                            </span>
+                            {item.status === "failed" &&
+                              item.destination_type === "beneficiary" && (
+                                <button
+                                  type="button"
+                                  disabled={busyExecId === item.id}
+                                  onClick={() => void handleRetryItem(ex.id, item.id)}
+                                  className="cursor-pointer rounded-[7px] border border-[#249AF3] bg-[#FFFFFF] px-2 py-0.5 text-[11.5px] font-semibold text-[#026AA2] hover:bg-[#F0F9FF] disabled:opacity-50"
+                                >
+                                  {busyExecId === item.id ? "Retrying..." : "Retry"}
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
       </main>
+
+      <RunNowModal
+        open={runNowOpen}
+        onClose={() => setRunNowOpen(false)}
+        onCompleted={(execution) => {
+          setExecutions((prev) => [execution, ...prev]);
+          setNotice(
+            `Manual Run Now completed (${execution.execution_ref} — ${execution.status.replace(/_/g, " ")}).`
+          );
+          void loadRules();
+        }}
+      />
     </div>
   );
 }

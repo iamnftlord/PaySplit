@@ -20,6 +20,7 @@ from app.api.routes.mock_termii import router as mock_termii_router
 from app.api.routes.profile import router as profile_router
 from app.api.routes.salary import router as salary_router
 from app.api.routes.salary import webhooks_router as payment_webhooks_router
+from app.api.routes.split_executions import router as split_executions_router
 from app.api.routes.split_rules import router as split_rules_router
 from app.api.routes.wallets import router as wallets_router
 from app.core.config import Settings, get_settings
@@ -137,6 +138,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(banks_router)
     application.include_router(beneficiaries_router)
     application.include_router(split_rules_router)
+    application.include_router(split_executions_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 

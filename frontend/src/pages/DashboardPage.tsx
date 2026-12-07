@@ -15,6 +15,7 @@ import {
 } from "../api/profile";
 import { fetchWallets, type WalletListResponse } from "../api/wallets";
 import { AppTopNav } from "../components/AppTopNav";
+import { RunNowModal } from "../components/RunNowModal";
 import { CashFlowChart } from "../components/dashboard/CashFlowChart";
 import { SalaryPartitionDonut } from "../components/dashboard/SalaryPartitionDonut";
 import { useAuth } from "../context/AuthContext";
@@ -138,6 +139,8 @@ export function DashboardPage() {
   const [bannerMessage, setBannerMessage] = useState<string | null>(null);
 
   const [hideBalances, setHideBalances] = useState<boolean>(false);
+  const [runNowOpen, setRunNowOpen] = useState<boolean>(false);
+  const [refreshTick, setRefreshTick] = useState<number>(0);
   const [activeNoticeIdx, setActiveNoticeIdx] = useState<number>(0);
   const [activitySearch, setActivitySearch] = useState<string>("");
   const [activityTab, setActivityTab] = useState<ActivityTab>("all");
@@ -192,7 +195,7 @@ export function DashboardPage() {
       });
 
     return () => controller.abort();
-  }, [token, user?.profile_completed, user?.country, user?.phone_number]);
+  }, [token, user?.profile_completed, user?.country, user?.phone_number, refreshTick]);
 
   const kycUnlocked = onboarding?.restricted_actions_unlocked ?? false;
   const firstName = user?.first_name?.trim() || "there";
@@ -453,6 +456,16 @@ export function DashboardPage() {
                 <line x1="12" y1="3" x2="12" y2="15" />
               </svg>
             </button>
+
+            {kycUnlocked && availableBalanceKobo > 0 && (
+              <button
+                type="button"
+                onClick={() => setRunNowOpen(true)}
+                className="inline-flex h-[42px] cursor-pointer items-center gap-1.5 rounded-[12px] border border-[#38BDF8]/50 bg-[#0C2B46] px-4 text-[13.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#12395B]"
+              >
+                <span>Run Now</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -939,6 +952,17 @@ export function DashboardPage() {
           </div>
         </div>
       </main>
+
+      <RunNowModal
+        open={runNowOpen}
+        onClose={() => setRunNowOpen(false)}
+        onCompleted={(execution) => {
+          setBannerMessage(
+            `Manual split run ${execution.execution_ref} finished (${execution.status.replace(/_/g, " ")}).`
+          );
+          setRefreshTick((t) => t + 1);
+        }}
+      />
     </div>
   );
 }

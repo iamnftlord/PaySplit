@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.beneficiary import Beneficiary
+from app.models.split_execution import SplitExecution, SplitExecutionItem
 from app.models.split_rule import (
     VALID_SPLIT_RULE_STATUSES,
     SplitAllocationMethod,
@@ -23,6 +24,7 @@ from app.schemas.split_rule import (
     SplitRuleCounts,
     SplitRuleDestinationSummary,
     SplitRuleDetailResponse,
+    SplitRuleExecutionHistoryPlaceholder,
     SplitRuleListResponse,
     SplitRuleRead,
     format_percentage_from_bps,
@@ -309,11 +311,30 @@ def _build_detail_response(
     elif not kyc_approved:
         activation_blocked_reason = kyc_reason
 
+    history_rows = db.execute(
+        select(SplitExecutionItem, SplitExecution)
+        .join(SplitExecution, SplitExecutionItem.execution_id == SplitExecution.id)
+        .where(SplitExecutionItem.split_rule_id == rule.id)
+        .order_by(SplitExecution.created_at.desc())
+        .limit(20)
+    ).all()
+    execution_history = [
+        SplitRuleExecutionHistoryPlaceholder(
+            execution_id=exec_row.id,
+            execution_ref=exec_row.execution_ref,
+            status=item_row.status,
+            requested_amount_kobo=item_row.requested_amount_kobo,
+            actual_amount_kobo=item_row.actual_amount_kobo,
+            executed_at=item_row.last_attempt_at or exec_row.created_at,
+        )
+        for item_row, exec_row in history_rows
+    ]
+
     return SplitRuleDetailResponse(
         rule=serialized,
         can_activate=can_activate,
         activation_blocked_reason=activation_blocked_reason,
-        execution_history=[],
+        execution_history=execution_history,
     )
 
 

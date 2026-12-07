@@ -145,6 +145,7 @@ export default defineConfig({
       "/banks": createApiProxy(),
       "/beneficiaries": createApiProxy(true),
       "/split-rules": createApiProxy(true),
+      "/split-executions": createApiProxy(),
       "/webhooks": createApiProxy(),
     },
   },
