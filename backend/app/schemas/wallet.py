@@ -189,6 +189,7 @@ class WalletListResponse(BaseModel):
     wallet_count: int
     target_wallet_count: int
     categories: list[str]
+    move_to_salary_supported: bool = False
 
 
 class WalletDetailResponse(BaseModel):
@@ -198,6 +199,100 @@ class WalletDetailResponse(BaseModel):
     linked_rule: WalletLinkedRuleSummary | None = None
     recent_activity: list[WalletActivityItem] = []
     activity_count: int = 0
+    move_to_salary_supported: bool = False
+    move_to_salary_eligible: bool = False
+    move_to_salary_blocked_reason: str | None = None
+
+
+class WalletMoveToSalaryRequest(BaseModel):
+    """Payload to move funds internally from a Wallet back to the user's Salary Account (FR-11)."""
+
+    amount_kobo: int
+    idempotency_key: str | None = Field(default=None, max_length=128)
+    note: str | None = Field(default=None, max_length=250)
+
+    @field_validator("amount_kobo", mode="before")
+    @classmethod
+    def check_amount_kobo(cls, value: Any) -> int:
+        if isinstance(value, bool) or type(value) is not int:
+            raise ValueError("Amount must be a positive integer amount in kobo.")
+        if value <= 0:
+            raise ValueError("Amount must be greater than zero.")
+        return value
+
+    @field_validator("idempotency_key", mode="before")
+    @classmethod
+    def check_idempotency_key(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("idempotency_key must be a string.")
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) < 4:
+            raise ValueError("idempotency_key must be at least 4 characters.")
+        return cleaned
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def check_note(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Note must be a string.")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+
+class WalletMoveToSalaryPreviewResponse(BaseModel):
+    """Confirmation screen metadata before executing a Wallet -> Salary movement (12.1)."""
+
+    feature_enabled: bool = True
+    eligible: bool
+    blocked_reason: str | None = None
+    source_wallet_id: uuid.UUID
+    source_wallet_name: str
+    source_wallet_category: WalletCategory
+    source_available_balance_kobo: int
+    formatted_source_available_balance: str
+    destination_salary_account_id: uuid.UUID | None = None
+    destination_account_name: str | None = None
+    destination_account_number: str | None = None
+    destination_bank_name: str | None = None
+    requested_amount_kobo: int | None = None
+    formatted_requested_amount: str | None = None
+    fee_kobo: int = 0
+    formatted_fee: str = "₦0.00"
+    net_credit_kobo: int | None = None
+    formatted_net_credit: str | None = None
+    projected_wallet_balance_kobo: int | None = None
+    formatted_projected_wallet_balance: str | None = None
+    currency: str = "NGN"
+    is_internal_movement: bool = True
+
+
+class WalletMoveToSalaryResponse(BaseModel):
+    """Authoritative response after recording an internal Wallet -> Salary movement."""
+
+    idempotent_replay: bool = False
+    is_internal_movement: bool = True
+    transaction_id: uuid.UUID
+    reference: str
+    status: str
+    amount_kobo: int
+    formatted_amount: str
+    fee_kobo: int = 0
+    formatted_fee: str = "₦0.00"
+    source_wallet: WalletRead
+    destination_salary_account_id: uuid.UUID
+    destination_account_name: str | None = None
+    destination_account_number: str | None = None
+    destination_bank_name: str | None = None
+    salary_account_balance_kobo: int
+    formatted_salary_account_balance: str
+    occurred_at: datetime
+    message: str
 
 
 class WalletDeleteResponse(BaseModel):

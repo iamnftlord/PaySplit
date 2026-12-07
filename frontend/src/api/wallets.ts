@@ -85,6 +85,7 @@ export interface WalletListResponse {
   wallet_count: number;
   target_wallet_count: number;
   categories: string[];
+  move_to_salary_supported: boolean;
 }
 
 export interface WalletDetailResponse {
@@ -92,6 +93,61 @@ export interface WalletDetailResponse {
   linked_rule: WalletLinkedRuleSummary | null;
   recent_activity: WalletActivityItem[];
   activity_count: number;
+  move_to_salary_supported: boolean;
+  move_to_salary_eligible: boolean;
+  move_to_salary_blocked_reason: string | null;
+}
+
+export interface WalletMoveToSalaryPreviewResponse {
+  feature_enabled: boolean;
+  eligible: boolean;
+  blocked_reason: string | null;
+  source_wallet_id: string;
+  source_wallet_name: string;
+  source_wallet_category: WalletCategory;
+  source_available_balance_kobo: number;
+  formatted_source_available_balance: string;
+  destination_salary_account_id: string | null;
+  destination_account_name: string | null;
+  destination_account_number: string | null;
+  destination_bank_name: string | null;
+  requested_amount_kobo: number | null;
+  formatted_requested_amount: string | null;
+  fee_kobo: number;
+  formatted_fee: string;
+  net_credit_kobo: number | null;
+  formatted_net_credit: string | null;
+  projected_wallet_balance_kobo: number | null;
+  formatted_projected_wallet_balance: string | null;
+  currency: string;
+  is_internal_movement: boolean;
+}
+
+export interface WalletMoveToSalaryPayload {
+  amount_kobo: number;
+  idempotency_key: string;
+  note?: string | null;
+}
+
+export interface WalletMoveToSalaryResponse {
+  idempotent_replay: boolean;
+  is_internal_movement: boolean;
+  transaction_id: string;
+  reference: string;
+  status: string;
+  amount_kobo: number;
+  formatted_amount: string;
+  fee_kobo: number;
+  formatted_fee: string;
+  source_wallet: WalletRead;
+  destination_salary_account_id: string;
+  destination_account_name: string | null;
+  destination_account_number: string | null;
+  destination_bank_name: string | null;
+  salary_account_balance_kobo: number;
+  formatted_salary_account_balance: string;
+  occurred_at: string;
+  message: string;
 }
 
 export interface WalletDeleteResponse {
@@ -165,4 +221,35 @@ export function deleteWallet(
     method: "DELETE",
     token,
   });
+}
+
+export function fetchWalletMoveToSalaryPreview(
+  token: string,
+  walletId: string,
+  amountKobo?: number,
+  signal?: AbortSignal
+): Promise<WalletMoveToSalaryPreviewResponse> {
+  const query = amountKobo ? `?amount_kobo=${amountKobo}` : "";
+  return apiRequest<WalletMoveToSalaryPreviewResponse>(
+    `/wallets/${encodeURIComponent(walletId)}/move-to-salary/preview${query}`,
+    { token, signal }
+  );
+}
+
+export function executeWalletMoveToSalary(
+  token: string,
+  walletId: string,
+  payload: WalletMoveToSalaryPayload
+): Promise<WalletMoveToSalaryResponse> {
+  return apiRequest<WalletMoveToSalaryResponse>(
+    `/wallets/${encodeURIComponent(walletId)}/move-to-salary`,
+    {
+      method: "POST",
+      token,
+      headers: {
+        "Idempotency-Key": payload.idempotency_key,
+      },
+      body: JSON.stringify(payload),
+    }
+  );
 }

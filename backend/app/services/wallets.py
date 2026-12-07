@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import uuid
 from collections import defaultdict
+from datetime import UTC, datetime
 
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.models.ledger import LedgerAccount, LedgerEntry, LedgerTransaction
+from app.models.salary import SalaryAccount
 from app.models.split_rule import SplitRule
 from app.models.user import User
 from app.models.wallet import VALID_WALLET_CATEGORIES, WALLET_CATEGORY_LOOKUP, Wallet
@@ -18,13 +20,19 @@ from app.schemas.wallet import (
     WalletDetailResponse,
     WalletLinkedRuleSummary,
     WalletListResponse,
+    WalletMoveToSalaryPreviewResponse,
+    WalletMoveToSalaryResponse,
     WalletRead,
 )
+from app.services.kyc import get_or_none_kyc_record, is_kyc_fully_approved
 from app.services.ledger import (
     AccountBalance,
+    InsufficientFundsError,
+    LedgerEntryInput,
     create_ledger_account,
     format_kobo_as_ngn,
     get_account_balance,
+    post_transaction,
     validate_kobo_amount,
 )
 
@@ -47,6 +55,18 @@ class WalletDeleteBlockedError(WalletError):
 
 class WalletValidationError(WalletError):
     """Raised on invalid wallet input."""
+
+
+class WalletMoveUnsupportedError(WalletError):
+    """Raised when Wallet-to-Salary movement is disabled by feature flag or provider."""
+
+
+class WalletMoveForbiddenError(WalletError):
+    """Raised when user eligibility (e.g. KYC approval) blocks Wallet-to-Salary movement."""
+
+
+class WalletMoveConflictError(WalletError):
+    """Raised on pending holds, missing salary account, or conflicting idempotency reuse."""
 
 
 def _compute_wallet_progress(
@@ -313,6 +333,7 @@ def create_wallet(
     target_amount_kobo: int | None = None,
     description: str | None = None,
     currency: str = "NGN",
+    move_to_salary_supported: bool = False,
 ) -> WalletDetailResponse:
     """Create a Purpose Wallet paired 1:1 with a non-negative ledger account (zero balance)."""
     cleaned_name = name.strip()
@@ -355,7 +376,81 @@ def create_wallet(
     db.commit()
     db.refresh(wallet)
 
-    return get_wallet_detail(db, user=user, wallet_id=wallet.id)
+    return get_wallet_detail(
+        db,
+        user=user,
+        wallet_id=wallet.id,
+        move_to_salary_supported=move_to_salary_supported,
+    )
+
+
+def _evaluate_move_to_salary_eligibility(
+    db: Session,
+    *,
+    user: User,
+    wallet: Wallet,
+    balance: AccountBalance,
+    move_to_salary_supported: bool,
+) -> tuple[bool, bool, str | None, SalaryAccount | None]:
+    """Return `(supported, eligible, blocked_reason, salary_account)` for FR-11."""
+    if not move_to_salary_supported:
+        return (
+            False,
+            False,
+            "Wallet-to-salary movement is currently disabled or unsupported by the active payment provider.",
+            None,
+        )
+
+    salary_account = db.scalar(
+        select(SalaryAccount).where(SalaryAccount.user_id == user.id)
+    )
+
+    kyc_record = get_or_none_kyc_record(db, user)
+    if not is_kyc_fully_approved(user, kyc_record):
+        return (
+            True,
+            False,
+            "Identity verification (KYC) must be approved before moving wallet funds.",
+            salary_account,
+        )
+
+    if (
+        salary_account is None
+        or salary_account.status != "active"
+        or salary_account.ledger_account_id is None
+    ):
+        return (
+            True,
+            False,
+            "An active provisioned Salary Account is required before moving wallet funds.",
+            salary_account,
+        )
+
+    if balance.pending_inflow_kobo > 0 or balance.pending_outflow_kobo > 0:
+        return (
+            True,
+            False,
+            "Funds cannot be moved while this wallet has pending transactions.",
+            salary_account,
+        )
+
+    if balance.available_balance_kobo <= 0:
+        return (
+            True,
+            False,
+            "This wallet has no available balance to move.",
+            salary_account,
+        )
+
+    if salary_account.currency != wallet.currency:
+        return (
+            True,
+            False,
+            "Currency mismatch between Wallet and Salary Account.",
+            salary_account,
+        )
+
+    return True, True, None, salary_account
 
 
 def list_wallets(
@@ -363,6 +458,7 @@ def list_wallets(
     *,
     user: User,
     category: str | None = None,
+    move_to_salary_supported: bool = False,
 ) -> WalletListResponse:
     """Return all Wallets owned by `user`, ordered newest-first, with aggregate balance."""
     stmt = select(Wallet).where(Wallet.user_id == user.id)
@@ -402,6 +498,7 @@ def list_wallets(
         wallet_count=len(serialized),
         target_wallet_count=target_wallet_count,
         categories=list(VALID_WALLET_CATEGORIES),
+        move_to_salary_supported=move_to_salary_supported,
     )
 
 
@@ -411,6 +508,7 @@ def get_wallet_detail(
     user: User,
     wallet_id: uuid.UUID,
     activity_limit: int = 20,
+    move_to_salary_supported: bool = False,
 ) -> WalletDetailResponse:
     """Return full FR-10 Wallet detail view: ledger balances, progress, and activity."""
     wallet = _get_owned_wallet(db, user=user, wallet_id=wallet_id)
@@ -487,11 +585,22 @@ def get_wallet_detail(
             status=linked_rule_row.status,
         )
 
+    supported, eligible, blocked_reason, _ = _evaluate_move_to_salary_eligibility(
+        db,
+        user=user,
+        wallet=wallet,
+        balance=balance,
+        move_to_salary_supported=move_to_salary_supported,
+    )
+
     return WalletDetailResponse(
         wallet=serialized,
         linked_rule=linked_rule,
         recent_activity=recent_activity,
         activity_count=total_activity_count,
+        move_to_salary_supported=supported,
+        move_to_salary_eligible=eligible,
+        move_to_salary_blocked_reason=blocked_reason if supported else None,
     )
 
 
@@ -505,6 +614,7 @@ def update_wallet(
     category: str | None = None,
     target_amount_kobo: int | None = None,
     description: str | None = None,
+    move_to_salary_supported: bool = False,
 ) -> WalletDetailResponse:
     """Update Wallet metadata and/or edit or remove its optional target amount."""
     wallet = _get_owned_wallet(db, user=user, wallet_id=wallet_id, for_update=True)
@@ -540,7 +650,12 @@ def update_wallet(
     db.commit()
     db.refresh(wallet)
 
-    return get_wallet_detail(db, user=user, wallet_id=wallet.id)
+    return get_wallet_detail(
+        db,
+        user=user,
+        wallet_id=wallet.id,
+        move_to_salary_supported=move_to_salary_supported,
+    )
 
 
 def delete_wallet(
@@ -561,3 +676,266 @@ def delete_wallet(
     # Preserve LedgerAccount & historical LedgerEntry rows for audit integrity; remove only the Wallet configuration.
     db.delete(wallet)
     db.commit()
+
+
+def preview_wallet_move_to_salary(
+    db: Session,
+    *,
+    user: User,
+    wallet_id: uuid.UUID,
+    amount_kobo: int | None = None,
+    move_to_salary_supported: bool = False,
+) -> WalletMoveToSalaryPreviewResponse:
+    """Validate eligibility and return confirmation screen data for Wallet -> Salary transfer."""
+    if not move_to_salary_supported:
+        raise WalletMoveUnsupportedError(
+            "Wallet-to-salary movement is currently disabled or unsupported by the active payment provider."
+        )
+
+    wallet = _get_owned_wallet(db, user=user, wallet_id=wallet_id)
+    balance = get_account_balance(db, wallet.ledger_account_id)
+    _, eligible, blocked_reason, salary_account = _evaluate_move_to_salary_eligibility(
+        db,
+        user=user,
+        wallet=wallet,
+        balance=balance,
+        move_to_salary_supported=move_to_salary_supported,
+    )
+
+    fee_kobo = 0
+    net_credit_kobo: int | None = None
+    projected_wallet_balance_kobo: int | None = None
+
+    if amount_kobo is not None:
+        validate_kobo_amount(amount_kobo, field_name="amount_kobo")
+        if eligible and amount_kobo > balance.available_balance_kobo:
+            eligible = False
+            blocked_reason = (
+                f"Requested amount exceeds available wallet balance "
+                f"({format_kobo_as_ngn(balance.available_balance_kobo)})."
+            )
+        else:
+            net_credit_kobo = max(0, amount_kobo - fee_kobo)
+            projected_wallet_balance_kobo = max(
+                0, balance.available_balance_kobo - amount_kobo
+            )
+
+    return WalletMoveToSalaryPreviewResponse(
+        feature_enabled=True,
+        eligible=eligible,
+        blocked_reason=blocked_reason,
+        source_wallet_id=wallet.id,
+        source_wallet_name=wallet.name,
+        source_wallet_category=wallet.category,  # type: ignore[arg-type]
+        source_available_balance_kobo=balance.available_balance_kobo,
+        formatted_source_available_balance=format_kobo_as_ngn(
+            balance.available_balance_kobo
+        ),
+        destination_salary_account_id=salary_account.id if salary_account else None,
+        destination_account_name=salary_account.account_name if salary_account else None,
+        destination_account_number=salary_account.account_number if salary_account else None,
+        destination_bank_name=salary_account.bank_name if salary_account else None,
+        requested_amount_kobo=amount_kobo,
+        formatted_requested_amount=(
+            format_kobo_as_ngn(amount_kobo) if amount_kobo is not None else None
+        ),
+        fee_kobo=fee_kobo,
+        formatted_fee=format_kobo_as_ngn(fee_kobo),
+        net_credit_kobo=net_credit_kobo,
+        formatted_net_credit=(
+            format_kobo_as_ngn(net_credit_kobo) if net_credit_kobo is not None else None
+        ),
+        projected_wallet_balance_kobo=projected_wallet_balance_kobo,
+        formatted_projected_wallet_balance=(
+            format_kobo_as_ngn(projected_wallet_balance_kobo)
+            if projected_wallet_balance_kobo is not None
+            else None
+        ),
+        currency=wallet.currency,
+        is_internal_movement=True,
+    )
+
+
+def move_wallet_to_salary(
+    db: Session,
+    *,
+    user: User,
+    wallet_id: uuid.UUID,
+    amount_kobo: int,
+    idempotency_key: str,
+    note: str | None = None,
+    move_to_salary_supported: bool = False,
+) -> WalletMoveToSalaryResponse:
+    """Atomically move funds internally from a Wallet back to the user's Salary Account."""
+    if not move_to_salary_supported:
+        raise WalletMoveUnsupportedError(
+            "Wallet-to-salary movement is currently disabled or unsupported by the active payment provider."
+        )
+
+    cleaned_idem = idempotency_key.strip()
+    if len(cleaned_idem) < 4:
+        raise WalletValidationError("A valid idempotency key (at least 4 characters) is required.")
+
+    validate_kobo_amount(amount_kobo, field_name="amount_kobo")
+
+    kyc_record = get_or_none_kyc_record(db, user)
+    if not is_kyc_fully_approved(user, kyc_record):
+        raise WalletMoveForbiddenError(
+            "Identity verification (KYC) must be approved before moving wallet funds."
+        )
+
+    wallet = _get_owned_wallet(db, user=user, wallet_id=wallet_id, for_update=True)
+    salary_account = db.scalar(
+        select(SalaryAccount)
+        .where(SalaryAccount.user_id == user.id)
+        .with_for_update()
+    )
+    if (
+        salary_account is None
+        or salary_account.status != "active"
+        or salary_account.ledger_account_id is None
+    ):
+        raise WalletMoveConflictError(
+            "An active provisioned Salary Account is required before moving wallet funds."
+        )
+
+    scoped_idem_key = f"w2s:{user.id}:{wallet.id}:{cleaned_idem}"[:128]
+    existing_tx = db.scalar(
+        select(LedgerTransaction).where(
+            LedgerTransaction.idempotency_key == scoped_idem_key
+        )
+    )
+    if existing_tx is not None:
+        existing_meta = (
+            existing_tx.metadata_json
+            if isinstance(existing_tx.metadata_json, dict)
+            else {}
+        )
+        if (
+            existing_tx.user_id != user.id
+            or existing_tx.transaction_type != "wallet_to_salary"
+            or existing_meta.get("wallet_id") != str(wallet.id)
+            or existing_tx.amount_kobo != amount_kobo
+        ):
+            raise WalletMoveConflictError(
+                "Idempotency key has already been used for a different Wallet transfer request."
+            )
+
+        wallet_detail = get_wallet_detail(
+            db,
+            user=user,
+            wallet_id=wallet.id,
+            move_to_salary_supported=move_to_salary_supported,
+        )
+        salary_bal = get_account_balance(db, salary_account.ledger_account_id)
+        return WalletMoveToSalaryResponse(
+            idempotent_replay=True,
+            is_internal_movement=True,
+            transaction_id=existing_tx.id,
+            reference=existing_tx.reference,
+            status=existing_tx.status,
+            amount_kobo=existing_tx.amount_kobo,
+            formatted_amount=format_kobo_as_ngn(existing_tx.amount_kobo),
+            fee_kobo=0,
+            formatted_fee=format_kobo_as_ngn(0),
+            source_wallet=wallet_detail.wallet,
+            destination_salary_account_id=salary_account.id,
+            destination_account_name=salary_account.account_name,
+            destination_account_number=salary_account.account_number,
+            destination_bank_name=salary_account.bank_name,
+            salary_account_balance_kobo=salary_bal.available_balance_kobo,
+            formatted_salary_account_balance=format_kobo_as_ngn(
+                salary_bal.available_balance_kobo
+            ),
+            occurred_at=existing_tx.settled_at or existing_tx.created_at,
+            message="Duplicate request ignored; returning the original movement record.",
+        )
+
+    balance = get_account_balance(db, wallet.ledger_account_id)
+    if balance.pending_inflow_kobo > 0 or balance.pending_outflow_kobo > 0:
+        raise WalletMoveConflictError(
+            "Funds cannot be moved while this wallet has pending transactions."
+        )
+    if salary_account.currency != wallet.currency:
+        raise WalletValidationError("Currency mismatch between Wallet and Salary Account.")
+    if amount_kobo > balance.available_balance_kobo:
+        raise WalletValidationError(
+            f"Requested amount exceeds available wallet balance ({format_kobo_as_ngn(balance.available_balance_kobo)})."
+        )
+
+    cleaned_note = note.strip() if note else None
+    description = (
+        cleaned_note
+        or f"Internal move from {wallet.name} wallet to Salary Account"
+    )
+
+    try:
+        tx = post_transaction(
+            db,
+            [
+                LedgerEntryInput(
+                    account_id=wallet.ledger_account_id,
+                    direction="debit",
+                    amount_kobo=amount_kobo,
+                    currency=wallet.currency,
+                ),
+                LedgerEntryInput(
+                    account_id=salary_account.ledger_account_id,
+                    direction="credit",
+                    amount_kobo=amount_kobo,
+                    currency=wallet.currency,
+                ),
+            ],
+            transaction_type="wallet_to_salary",
+            idempotency_key=scoped_idem_key,
+            status="successful",
+            user_id=user.id,
+            description=description,
+            metadata_json={
+                "wallet_id": str(wallet.id),
+                "wallet_name": wallet.name,
+                "salary_account_id": str(salary_account.id),
+                "movement_type": "internal_wallet_to_salary",
+                "fee_kobo": 0,
+            },
+            auto_commit=False,
+        )
+    except InsufficientFundsError as exc:
+        raise WalletValidationError(str(exc)) from exc
+
+    db.commit()
+    db.refresh(tx)
+
+    wallet_detail = get_wallet_detail(
+        db,
+        user=user,
+        wallet_id=wallet.id,
+        move_to_salary_supported=move_to_salary_supported,
+    )
+    salary_bal = get_account_balance(db, salary_account.ledger_account_id)
+
+    return WalletMoveToSalaryResponse(
+        idempotent_replay=False,
+        is_internal_movement=True,
+        transaction_id=tx.id,
+        reference=tx.reference,
+        status=tx.status,
+        amount_kobo=tx.amount_kobo,
+        formatted_amount=format_kobo_as_ngn(tx.amount_kobo),
+        fee_kobo=0,
+        formatted_fee=format_kobo_as_ngn(0),
+        source_wallet=wallet_detail.wallet,
+        destination_salary_account_id=salary_account.id,
+        destination_account_name=salary_account.account_name,
+        destination_account_number=salary_account.account_number,
+        destination_bank_name=salary_account.bank_name,
+        salary_account_balance_kobo=salary_bal.available_balance_kobo,
+        formatted_salary_account_balance=format_kobo_as_ngn(
+            salary_bal.available_balance_kobo
+        ),
+        occurred_at=tx.settled_at or tx.created_at or datetime.now(UTC),
+        message=(
+            f"Moved {format_kobo_as_ngn(tx.amount_kobo)} from {wallet.name} "
+            f"to your Salary Account."
+        ),
+    )

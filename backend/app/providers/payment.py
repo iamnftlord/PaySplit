@@ -123,6 +123,11 @@ class AccountLookupResult:
 class PaymentProvider(ABC):
     """Contract that all PaySplit payment providers must implement."""
 
+    @property
+    def supports_wallet_to_salary_transfer(self) -> bool:
+        """Whether this payment provider supports internal Wallet -> Salary transfers."""
+        return False
+
     @abstractmethod
     def list_banks(self) -> tuple[BankInfo, ...]:
         """Return the list of supported destination banks."""

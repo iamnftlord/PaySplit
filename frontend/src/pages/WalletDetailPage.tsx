@@ -10,6 +10,7 @@ import {
   type WalletDetailResponse,
 } from "../api/wallets";
 import { AppTopNav } from "../components/AppTopNav";
+import { MoveToSalaryModal } from "../components/MoveToSalaryModal";
 import { useAuth } from "../context/AuthContext";
 import {
   WALLET_CATEGORY_STYLE,
@@ -74,6 +75,10 @@ export function WalletDetailPage() {
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // Move to Salary Account state (feature-flagged FR-11)
+  const [moveModalOpen, setMoveModalOpen] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+
   const hydrateEditFields = useCallback((res: WalletDetailResponse) => {
     setEditName(res.wallet.name);
     setEditCategory(res.wallet.category);
@@ -110,7 +115,7 @@ export function WalletDetailPage() {
       });
 
     return () => controller.abort();
-  }, [token, walletId, hydrateEditFields]);
+  }, [token, walletId, hydrateEditFields, refreshTick]);
 
   async function handleSaveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -301,6 +306,21 @@ export function WalletDetailPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2.5">
+                  {detail?.move_to_salary_supported && (
+                    <button
+                      type="button"
+                      disabled={!detail.move_to_salary_eligible}
+                      title={
+                        detail.move_to_salary_blocked_reason ??
+                        "Move funds internally back to your Salary Account"
+                      }
+                      onClick={() => setMoveModalOpen(true)}
+                      className="h-[40px] cursor-pointer rounded-[11px] border-0 bg-[#249AF3] px-4 text-[13.5px] font-medium text-[#FFFFFF] transition-colors hover:bg-[#1A8CE3] disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Move to Salary Account
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() => {
@@ -321,6 +341,14 @@ export function WalletDetailPage() {
                   </button>
                 </div>
               </div>
+
+              {detail?.move_to_salary_supported &&
+                !detail.move_to_salary_eligible &&
+                detail.move_to_salary_blocked_reason && (
+                  <p className="mt-3 mb-0 text-[12px] text-[#667085]">
+                    Move to Salary Account: {detail.move_to_salary_blocked_reason}
+                  </p>
+                )}
 
               {/* Financial KPIs (FR-10) */}
               <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -620,7 +648,11 @@ export function WalletDetailPage() {
                         {detail.recent_activity.map((item) => {
                           const isCredit = item.direction === "credit";
                           return (
-                            <tr key={`${item.transaction_id}-${item.direction}`}>
+                            <tr
+                              key={`${item.transaction_id}-${item.direction}`}
+                              onClick={() => navigate(`/transactions/${item.transaction_id}`)}
+                              className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
+                            >
                               <td className="py-3 pl-3 pr-4">
                                 <p className="m-0 font-medium text-[#101828]">
                                   {formatTransactionType(item.transaction_type)}
@@ -728,6 +760,17 @@ export function WalletDetailPage() {
             </div>
           </div>
         </div>
+      )}
+      {detail?.move_to_salary_supported && wallet && (
+        <MoveToSalaryModal
+          open={moveModalOpen}
+          wallet={wallet}
+          onClose={() => setMoveModalOpen(false)}
+          onCompleted={(moveResult) => {
+            setNotice(moveResult.message);
+            setRefreshTick((t) => t + 1);
+          }}
+        />
       )}
     </div>
   );

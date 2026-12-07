@@ -84,6 +84,10 @@ def _transfer_fingerprint(request: TransferRequest) -> tuple[str, str, str, int,
 class MockProvider(PaymentProvider):
     """Thread-safe deterministic sandbox PaymentProvider."""
 
+    @property
+    def supports_wallet_to_salary_transfer(self) -> bool:
+        return True
+
     def __init__(self, webhook_secret: str | None = None) -> None:
         self._webhook_secret = webhook_secret
         self._lock = threading.Lock()
