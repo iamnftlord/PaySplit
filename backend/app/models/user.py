@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from app.models.email_verification import EmailVerification
     from app.models.kyc_record import KycRecord
     from app.models.ledger import LedgerAccount, LedgerTransaction
+    from app.models.notification import NotificationEvent, NotificationPreference
     from app.models.salary import IncomingPayment, SalaryAccount
     from app.models.split_execution import SplitExecution
     from app.models.split_rule import SplitRule
@@ -51,6 +52,12 @@ class User(Base):
     )
     expected_salary_day: Mapped[Optional[int]] = mapped_column(
         Integer, nullable=True
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=True, server_default="true"
+    )
+    closed_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
@@ -100,6 +107,15 @@ class User(Base):
         cascade="all, delete-orphan",
     )
     split_executions: Mapped[list["SplitExecution"]] = relationship(
+        back_populates="user",
+        cascade="all, delete-orphan",
+    )
+    notification_preference: Mapped[Optional["NotificationPreference"]] = relationship(
+        back_populates="user",
+        uselist=False,
+        cascade="all, delete-orphan",
+    )
+    notification_events: Mapped[list["NotificationEvent"]] = relationship(
         back_populates="user",
         cascade="all, delete-orphan",
     )

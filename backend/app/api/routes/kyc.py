@@ -14,6 +14,7 @@ from app.core.database import get_db
 from app.models.kyc_record import KycRecord
 from app.models.user import User
 from app.providers import KycProvider, get_kyc_provider, verify_dojah_webhook_signature
+from app.services.email import EmailSender, get_email_sender
 from app.schemas.kyc import (
     KycEligibilityResponse,
     KycIdentityCodeVerifyRequest,
@@ -185,6 +186,7 @@ def sync_liveness(
     current_user: User = Depends(require_verified_email),
     settings: Settings = Depends(get_settings),
     kyc_provider: KycProvider = Depends(get_kyc_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
 ) -> KycStatusResponse:
     """Retrieve the asynchronous liveness result from the KYC provider."""
     try:
@@ -194,6 +196,7 @@ def sync_liveness(
             override_outcome=payload.simulated_outcome if payload else None,
             settings=settings,
             kyc_provider=kyc_provider,
+            email_sender=email_sender,
         )
     except KycPreconditionError as exc:
         raise HTTPException(
@@ -219,6 +222,7 @@ async def receive_kyc_provider_webhook(
     payload: KycProviderWebhookPayload,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    email_sender: EmailSender = Depends(get_email_sender),
     x_webhook_signature: str | None = Header(default=None, alias="X-Webhook-Signature"),
     x_dojah_signature: str | None = Header(default=None, alias="x-dojah-signature"),
     x_dojah_signature_v2: str | None = Header(
@@ -282,6 +286,7 @@ async def receive_kyc_provider_webhook(
         provider_raw_status=payload.provider_status,
         failure_reason=payload.failure_reason,
         next_action=None,
+        email_sender=email_sender,
     )
     return build_kyc_status_response(record.user, updated)
 

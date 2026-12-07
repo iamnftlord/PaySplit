@@ -4,6 +4,7 @@ from app.models.beneficiary import Beneficiary
 from app.models.email_verification import EmailVerification
 from app.models.kyc_record import KycRecord
 from app.models.ledger import LedgerAccount, LedgerEntry, LedgerTransaction
+from app.models.notification import NotificationEvent, NotificationPreference
 from app.models.salary import IncomingPayment, SalaryAccount
 from app.models.split_execution import SplitExecution, SplitExecutionItem
 from app.models.split_rule import SplitRule
@@ -18,6 +19,8 @@ __all__ = [
     "LedgerAccount",
     "LedgerEntry",
     "LedgerTransaction",
+    "NotificationEvent",
+    "NotificationPreference",
     "SalaryAccount",
     "SplitExecution",
     "SplitExecutionItem",

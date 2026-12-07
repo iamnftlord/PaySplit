@@ -149,6 +149,8 @@ export default defineConfig({
       "/split-executions": createApiProxy(true),
       "/transactions": createApiProxy(true),
       "/statements": createApiProxy(true),
+      "/settings": createApiProxy(true),
+      "/notifications": createApiProxy(true),
       "/webhooks": createApiProxy(),
     },
   },

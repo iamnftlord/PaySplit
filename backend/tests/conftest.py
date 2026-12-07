@@ -20,9 +20,13 @@ from app.services.email import EmailSender, get_email_sender
 @dataclass(frozen=True)
 class SentEmail:
     to_email: str
-    first_name: str
-    code: str
-    expires_minutes: int
+    first_name: str = ""
+    code: str = ""
+    expires_minutes: int = 0
+    template_key: str = "welcome_verify"
+    subject: str = "Verify your PaySplit email"
+    text_body: str = ""
+    html_body: str = ""
 
 
 class FakeEmailSender(EmailSender):
@@ -45,6 +49,27 @@ class FakeEmailSender(EmailSender):
                 first_name=first_name,
                 code=code,
                 expires_minutes=expires_minutes,
+                template_key="welcome_verify",
+                subject="Verify your PaySplit email",
+            )
+        )
+
+    def send_transactional_email(
+        self,
+        *,
+        template_key: str,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        self.sent.append(
+            SentEmail(
+                to_email=to_email,
+                template_key=template_key,
+                subject=subject,
+                text_body=text_body,
+                html_body=html_body,
             )
         )
 

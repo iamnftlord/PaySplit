@@ -6,6 +6,10 @@ import hmac
 import hashlib
 import logging
 from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from app.services.email import EmailSender
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -466,6 +470,7 @@ def apply_liveness_provider_result(
     provider_raw_status: str,
     failure_reason: str | None,
     next_action: str | None,
+    email_sender: "EmailSender | None" = None,
 ) -> KycRecord:
     """Map provider status via status mapping layer and evaluate overall approval rule."""
     mapped = map_provider_kyc_status(provider_raw_status)
@@ -503,6 +508,17 @@ def apply_liveness_provider_result(
     db.add(record)
     db.commit()
     db.refresh(record)
+
+    if record.status in {"approved", "rejected", "manual_review"}:
+        try:
+            from app.services.notifications import notify_verification_result
+
+            notify_verification_result(
+                db, user=user, record=record, email_sender=email_sender
+            )
+            db.commit()
+        except Exception:
+            logger.exception("Non-fatal error dispatching KYC result notification.")
     return record
 
 
@@ -513,6 +529,7 @@ def sync_kyc_liveness_result(
     override_outcome: str | None,
     settings: Settings,
     kyc_provider: KycProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> KycRecord:
     """Fetch asynchronous liveness result from the KYC provider and apply status mapping."""
     record = get_or_none_kyc_record(db, user)
@@ -539,4 +556,5 @@ def sync_kyc_liveness_result(
         provider_raw_status=provider_result.provider_raw_status,
         failure_reason=provider_result.failure_reason,
         next_action=provider_result.next_action,
+        email_sender=email_sender,
     )

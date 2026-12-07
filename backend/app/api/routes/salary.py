@@ -14,6 +14,7 @@ from app.models.salary import SalaryAccount
 from app.models.user import User
 from app.providers import PaymentProvider, get_active_payment_provider
 from app.providers.exceptions import ProviderAuthError, ProviderValidationError
+from app.services.email import EmailSender, get_email_sender
 from app.schemas.salary import (
     ExpectedSalaryDayUpdateRequest,
     ExpectedSalaryScheduleResponse,
@@ -189,6 +190,7 @@ def receive_incoming_payment_webhook(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
     x_webhook_signature: str | None = Header(
         default=None, alias="X-Webhook-Signature"
     ),
@@ -201,6 +203,7 @@ def receive_incoming_payment_webhook(
             signature=x_webhook_signature,
             payment_provider=payment_provider,
             settings=settings,
+            email_sender=email_sender,
         )
     except ProviderAuthError as exc:
         raise HTTPException(

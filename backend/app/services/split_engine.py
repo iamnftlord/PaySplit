@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from app.services.email import EmailSender
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -532,6 +535,55 @@ def _refresh_execution_aggregates(
     )
 
 
+def _dispatch_execution_item_notifications(
+    db: Session,
+    *,
+    execution: SplitExecution,
+    email_sender: "EmailSender | None",
+) -> None:
+    """Emit deduplicated receipt and failed-transfer alerts after ledger state commits."""
+    try:
+        from app.services.notifications import (
+            notify_disbursement_receipt,
+            notify_failed_transfer_alert,
+        )
+
+        owner = db.get(User, execution.user_id)
+        if owner is None:
+            return
+
+        for item in execution.items:
+            if item.status == "successful":
+                tx_ref = (
+                    item.ledger_transaction.reference
+                    if item.ledger_transaction is not None
+                    else None
+                )
+                notify_disbursement_receipt(
+                    db,
+                    user=owner,
+                    item=item,
+                    destination_label=item.destination_name_snapshot,
+                    reference=tx_ref,
+                    email_sender=email_sender,
+                )
+            elif item.status == "failed":
+                notify_failed_transfer_alert(
+                    db,
+                    user=owner,
+                    item=item,
+                    destination_label=item.destination_name_snapshot,
+                    reason=item.reason,
+                    email_sender=email_sender,
+                )
+        db.commit()
+    except Exception:
+        logger.exception(
+            "Non-fatal error dispatching split execution notifications for execution_id=%s",
+            execution.id,
+        )
+
+
 def _persist_and_run_plan(
     db: Session,
     *,
@@ -542,6 +594,7 @@ def _persist_and_run_plan(
     idempotency_key: str,
     source_payment_id: uuid.UUID | None,
     payment_provider: PaymentProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> SplitExecution:
     execution = SplitExecution(
         user_id=user_id,
@@ -662,11 +715,15 @@ def _persist_and_run_plan(
     db.add(execution)
     db.commit()
     db.refresh(execution)
-    return db.scalar(
+    loaded = db.scalar(
         select(SplitExecution)
         .options(*_execution_load_options())
         .where(SplitExecution.id == execution.id)
     ) or execution
+    _dispatch_execution_item_notifications(
+        db, execution=loaded, email_sender=email_sender
+    )
+    return loaded
 
 
 def _get_active_rules_for_user(db: Session, user_id: uuid.UUID) -> list[SplitRule]:
@@ -688,6 +745,7 @@ def trigger_automatic_split_for_payment(
     *,
     incoming_payment: IncomingPayment,
     payment_provider: PaymentProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> SplitExecution | None:
     """Trigger idempotent automatic split once an IncomingPayment confirms (9.4)."""
     if incoming_payment.status != "confirmed":
@@ -759,6 +817,7 @@ def trigger_automatic_split_for_payment(
             idempotency_key=f"auto_split:{incoming_payment.id}",
             source_payment_id=incoming_payment.id,
             payment_provider=payment_provider,
+            email_sender=email_sender,
         )
     except IntegrityError:
         db.rollback()
@@ -1015,6 +1074,7 @@ def confirm_manual_split(
     user: User,
     idempotency_key: str,
     payment_provider: PaymentProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> RunNowConfirmResponse:
     """Confirm and execute manual Run Now idempotently against eligible unallocated funds."""
     scoped_key = f"manual:{user.id}:{idempotency_key.strip()}"
@@ -1057,6 +1117,7 @@ def confirm_manual_split(
         idempotency_key=scoped_key,
         source_payment_id=None,
         payment_provider=payment_provider,
+        email_sender=email_sender,
     )
     return RunNowConfirmResponse(
         idempotent_replay=False,
@@ -1261,6 +1322,7 @@ def reconcile_split_execution(
     user: User,
     execution_id: uuid.UUID,
     payment_provider: PaymentProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> SplitExecutionRead:
     """Reconcile any pending beneficiary transfers before releasing holds or retrying."""
     execution = _get_owned_execution(
@@ -1288,6 +1350,9 @@ def reconcile_split_execution(
     db.add(execution)
     db.commit()
     db.refresh(execution)
+    _dispatch_execution_item_notifications(
+        db, execution=execution, email_sender=email_sender
+    )
     return _serialize_execution(execution)
 
 
@@ -1297,6 +1362,7 @@ def retry_split_execution_item(
     user: User,
     item_id: uuid.UUID,
     payment_provider: PaymentProvider,
+    email_sender: "EmailSender | None" = None,
 ) -> SplitExecutionRead:
     """Retry a failed beneficiary transfer (blocks if still pending reconciliation)."""
     item = db.scalar(
@@ -1333,6 +1399,9 @@ def retry_split_execution_item(
                 "Transfer is still pending provider reconciliation; funds remain reserved and cannot be retried yet."
             )
         if item.status == "successful":
+            _dispatch_execution_item_notifications(
+                db, execution=execution, email_sender=email_sender
+            )
             return _serialize_execution(execution)
 
     if item.status == "successful":
@@ -1377,4 +1446,7 @@ def retry_split_execution_item(
     db.add(execution)
     db.commit()
     db.refresh(execution)
+    _dispatch_execution_item_notifications(
+        db, execution=execution, email_sender=email_sender
+    )
     return _serialize_execution(execution)

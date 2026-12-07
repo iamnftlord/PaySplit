@@ -41,6 +41,23 @@ class EmailSender(ABC):
     ) -> None:
         """Send an email verification code to a newly registered or unverified user."""
 
+    def send_transactional_email(
+        self,
+        *,
+        template_key: str,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        """Send a formatted transactional notification email."""
+        logger.info(
+            "EmailSender (%s) handled template=%s to=%s",
+            type(self).__name__,
+            template_key,
+            to_email,
+        )
+
 
 class ConsoleEmailSender(EmailSender):
     """Development email sender that logs verification messages to the console."""
@@ -59,6 +76,22 @@ class ConsoleEmailSender(EmailSender):
             first_name,
             code,
             expires_minutes,
+        )
+
+    def send_transactional_email(
+        self,
+        *,
+        template_key: str,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        logger.info(
+            "DEV EMAIL [%s] to=%s subject=%s",
+            template_key,
+            to_email,
+            subject,
         )
 
 
@@ -152,20 +185,14 @@ class SMTPEmailSender(EmailSender):
         )
         return msg
 
-    def send_verification_email(
+    def _dispatch_smtp_message(
         self,
+        msg: EmailMessage,
         *,
         to_email: str,
-        first_name: str,
-        code: str,
-        expires_minutes: int,
+        log_label: str,
+        error_message: str = "Unable to send email notification right now. Please try again shortly.",
     ) -> None:
-        msg = self._build_verification_message(
-            to_email=to_email,
-            first_name=first_name,
-            code=code,
-            expires_minutes=expires_minutes,
-        )
         ssl_context = ssl.create_default_context()
 
         try:
@@ -199,11 +226,51 @@ class SMTPEmailSender(EmailSender):
                 self._port,
                 exc.__class__.__name__,
             )
-            raise EmailDeliveryError(
-                "Unable to send verification email right now. Please try again shortly."
-            ) from exc
+            raise EmailDeliveryError(error_message) from exc
 
-        logger.info("SMTP verification email sent to=%s", to_email)
+        logger.info("SMTP %s email sent to=%s", log_label, to_email)
+
+    def send_verification_email(
+        self,
+        *,
+        to_email: str,
+        first_name: str,
+        code: str,
+        expires_minutes: int,
+    ) -> None:
+        msg = self._build_verification_message(
+            to_email=to_email,
+            first_name=first_name,
+            code=code,
+            expires_minutes=expires_minutes,
+        )
+        self._dispatch_smtp_message(
+            msg,
+            to_email=to_email,
+            log_label="verification",
+            error_message="Unable to send verification email right now. Please try again shortly.",
+        )
+
+    def send_transactional_email(
+        self,
+        *,
+        template_key: str,
+        to_email: str,
+        subject: str,
+        text_body: str,
+        html_body: str,
+    ) -> None:
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = formataddr((self._from_name, self._from_email))
+        msg["To"] = to_email
+        msg.set_content(text_body)
+        msg.add_alternative(html_body, subtype="html")
+        self._dispatch_smtp_message(
+            msg,
+            to_email=to_email,
+            log_label=template_key,
+        )
 
 
 def get_email_sender(

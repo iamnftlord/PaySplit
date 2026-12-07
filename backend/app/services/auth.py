@@ -244,5 +244,8 @@ def authenticate_user(
     if not verify_password(payload.password, user.password_hash):
         raise InvalidCredentialsError("Invalid email or password.")
 
+    if not user.is_active:
+        raise InvalidCredentialsError("This PaySplit account has been closed.")
+
     token, expires_in = create_access_token(user.id, settings)
     return user, token, expires_in

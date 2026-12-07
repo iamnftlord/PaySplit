@@ -224,7 +224,7 @@ export function ProfileOverlayModal({
 
   function handleViewProfile() {
     onClose();
-    navigate("/profile-setup");
+    navigate("/settings");
   }
 
   function handleLogout() {

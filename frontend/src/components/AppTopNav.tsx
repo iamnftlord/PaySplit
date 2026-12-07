@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import type { SalaryAccountRead } from "../api/salary";
 import { useAuth } from "../context/AuthContext";
 import { ProfileOverlayModal } from "./ProfileOverlayModal";
@@ -65,11 +65,11 @@ export function AppTopNav({
   profileAccount,
   kycUnlocked,
 }: AppTopNavProps) {
+  const navigate = useNavigate();
   const { user } = useAuth();
   const profileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const firstName = user?.first_name?.trim() || "User";
   const initial = firstName.charAt(0).toUpperCase();
@@ -143,10 +143,8 @@ export function AppTopNav({
         <div className="relative flex items-center gap-2">
           <button
             type="button"
-            aria-label="Search"
-            onClick={() =>
-              setStatusNotice("Quick search will be available once wallets and transactions are active.")
-            }
+            aria-label="Search transactions"
+            onClick={() => navigate("/transactions")}
             className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB]"
           >
             <svg
@@ -168,13 +166,7 @@ export function AppTopNav({
           <button
             type="button"
             aria-label="Notifications"
-            onClick={() =>
-              setStatusNotice(
-                user?.profile_completed
-                  ? "View your latest PaySplit setup and salary notices in the dashboard header."
-                  : "Complete Profile Basics to proceed with identity verification."
-              )
-            }
+            onClick={() => navigate("/settings?tab=notifications")}
             className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB]"
           >
             <svg
@@ -190,6 +182,28 @@ export function AppTopNav({
             >
               <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
               <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+            </svg>
+          </button>
+
+          <button
+            type="button"
+            aria-label="Account Settings"
+            onClick={() => navigate("/settings")}
+            className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition-colors hover:bg-[#F9FAFB]"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
             </svg>
           </button>
 
@@ -243,21 +257,15 @@ export function AppTopNav({
             >
               Salary Account
             </Link>
+            <Link
+              to="/settings"
+              onClick={() => setMobileMenuOpen(false)}
+              className="rounded-[10px] px-3 py-2 text-[14px] text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]"
+            >
+              Settings &amp; Notifications
+            </Link>
           </div>
         </nav>
-      )}
-
-      {statusNotice && (
-        <div className="border-t border-[#F2F4F7] bg-[#F8FAFC] px-4 py-2 text-center text-[12.5px] text-[#475467]">
-          <span>{statusNotice}</span>
-          <button
-            type="button"
-            onClick={() => setStatusNotice(null)}
-            className="ml-3 cursor-pointer font-medium text-[#249AF3] hover:text-[#1A8CE3]"
-          >
-            Dismiss
-          </button>
-        </div>
       )}
 
       <ProfileOverlayModal

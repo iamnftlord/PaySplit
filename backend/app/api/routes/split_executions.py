@@ -11,6 +11,7 @@ from app.api.deps import require_kyc_approved, require_verified_email
 from app.core.database import get_db
 from app.models.user import User
 from app.providers import PaymentProvider, get_active_payment_provider
+from app.services.email import EmailSender, get_email_sender
 from app.schemas.split_execution import (
     RunNowConfirmRequest,
     RunNowConfirmResponse,
@@ -108,6 +109,7 @@ def confirm_run_now_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_kyc_approved),
     payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
 ) -> RunNowConfirmResponse:
     """Confirm and execute manual Run Now idempotently on eligible salary balance."""
     try:
@@ -116,6 +118,7 @@ def confirm_run_now_route(
             user=current_user,
             idempotency_key=payload.idempotency_key,
             payment_provider=payment_provider,
+            email_sender=email_sender,
         )
     except (
         SplitExecutionPreconditionError,
@@ -155,6 +158,7 @@ def reconcile_split_execution_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_kyc_approved),
     payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
 ) -> SplitExecutionRead:
     """Reconcile pending/uncertain beneficiary transfers before freeing holds or retrying."""
     try:
@@ -163,6 +167,7 @@ def reconcile_split_execution_route(
             user=current_user,
             execution_id=execution_id,
             payment_provider=payment_provider,
+            email_sender=email_sender,
         )
     except (
         SplitExecutionNotFoundError,
@@ -183,6 +188,7 @@ def retry_split_execution_item_route(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_kyc_approved),
     payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
 ) -> SplitExecutionRead:
     """Retry a failed beneficiary transfer (reconciles pending state first; blocks if still pending)."""
     try:
@@ -191,6 +197,7 @@ def retry_split_execution_item_route(
             user=current_user,
             item_id=item_id,
             payment_provider=payment_provider,
+            email_sender=email_sender,
         )
     except (
         SplitExecutionNotFoundError,

@@ -25,6 +25,7 @@ from app.api.routes.reporting import (
 )
 from app.api.routes.salary import router as salary_router
 from app.api.routes.salary import webhooks_router as payment_webhooks_router
+from app.api.routes.settings import notifications_router, settings_router
 from app.api.routes.split_executions import router as split_executions_router
 from app.api.routes.split_rules import router as split_rules_router
 from app.api.routes.wallets import router as wallets_router
@@ -147,6 +148,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(dashboard_router)
     application.include_router(transactions_router)
     application.include_router(statements_router)
+    application.include_router(settings_router)
+    application.include_router(notifications_router)
     if not resolved_settings.is_production:
         application.include_router(mock_termii_router)
 

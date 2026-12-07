@@ -7,8 +7,11 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+if TYPE_CHECKING:
+    from app.services.email import EmailSender
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -348,6 +351,7 @@ def process_incoming_payment_webhook(
     signature: str | None,
     payment_provider: PaymentProvider,
     settings: Settings,
+    email_sender: "EmailSender | None" = None,
 ) -> IncomingPaymentWebhookResult:
     """Verify and process an incoming payment webhook idempotently via the double-entry ledger."""
     # Let ProviderAuthError / ProviderValidationError bubble to route handler for 401/400.
@@ -434,12 +438,29 @@ def process_incoming_payment_webhook(
         db.refresh(existing)
 
         if event.status == IncomingPaymentStatus.CONFIRMED:
+            try:
+                from app.services.notifications import notify_salary_received
+
+                sal_user = db.get(User, salary_account.user_id)
+                if sal_user is not None:
+                    notify_salary_received(
+                        db,
+                        user=sal_user,
+                        payment=existing,
+                        salary_account=salary_account,
+                        email_sender=email_sender,
+                    )
+                    db.commit()
+            except Exception:
+                logger.exception("Non-fatal error dispatching salary received notification.")
+
             from app.services.split_engine import trigger_automatic_split_for_payment
 
             trigger_automatic_split_for_payment(
                 db,
                 incoming_payment=existing,
                 payment_provider=payment_provider,
+                email_sender=email_sender,
             )
 
         updated_balance = get_account_balance(db, salary_account.ledger_account_id)
@@ -530,12 +551,29 @@ def process_incoming_payment_webhook(
     db.refresh(payment)
 
     if event.status == IncomingPaymentStatus.CONFIRMED:
+        try:
+            from app.services.notifications import notify_salary_received
+
+            sal_user = db.get(User, salary_account.user_id)
+            if sal_user is not None:
+                notify_salary_received(
+                    db,
+                    user=sal_user,
+                    payment=payment,
+                    salary_account=salary_account,
+                    email_sender=email_sender,
+                )
+                db.commit()
+        except Exception:
+            logger.exception("Non-fatal error dispatching salary received notification.")
+
         from app.services.split_engine import trigger_automatic_split_for_payment
 
         trigger_automatic_split_for_payment(
             db,
             incoming_payment=payment,
             payment_provider=payment_provider,
+            email_sender=email_sender,
         )
 
     balance = get_account_balance(db, salary_account.ledger_account_id)
