@@ -33,8 +33,31 @@ export interface SplitRuleRead {
   operational_ready: boolean;
   operational_notice: string | null;
   destination: SplitRuleDestinationSummary;
+  allocated_this_month_kobo?: number;
+  formatted_allocated_this_month?: string;
   created_at: string;
   updated_at: string;
+}
+
+export interface SplitRuleAllocationSegment {
+  rule_id: string;
+  rule_name: string;
+  destination_name: string;
+  destination_type: SplitDestinationType;
+  allocated_kobo: number;
+  formatted_allocated: string;
+  share_pct: number;
+}
+
+export interface SplitRuleOverviewSummary {
+  monthly_salary_baseline_kobo: number;
+  formatted_monthly_salary_baseline: string;
+  total_allocated_kobo: number;
+  formatted_total_allocated: string;
+  spend_remainder_kobo: number;
+  formatted_spend_remainder: string;
+  allocation_pct: number;
+  segments: SplitRuleAllocationSegment[];
 }
 
 export interface SplitRuleCounts {
@@ -49,6 +72,7 @@ export interface SplitRuleListResponse {
   counts: SplitRuleCounts;
   kyc_approved: boolean;
   execution_blocked_reason: string | null;
+  summary?: SplitRuleOverviewSummary | null;
 }
 
 export interface SplitRuleExecutionHistoryItem {
@@ -99,11 +123,14 @@ export interface SplitRuleUpdatePayload {
 export function fetchSplitRules(
   token: string,
   statusFilter: SplitRuleFilter = "all",
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  search?: string
 ): Promise<SplitRuleListResponse> {
-  const query =
-    statusFilter !== "all" ? `?status=${encodeURIComponent(statusFilter)}` : "";
-  return apiRequest<SplitRuleListResponse>(`/split-rules${query}`, {
+  const params = new URLSearchParams();
+  if (statusFilter !== "all") params.set("status", statusFilter);
+  if (search?.trim()) params.set("search", search.trim());
+  const query = params.toString();
+  return apiRequest<SplitRuleListResponse>(`/split-rules${query ? `?${query}` : ""}`, {
     token,
     signal,
   });

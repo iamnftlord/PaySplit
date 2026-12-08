@@ -39,6 +39,7 @@ export interface TransactionSummaryRead {
   transaction_type: string;
   transaction_type_label: string;
   category_or_destination: string;
+  category_label?: string;
   status: "pending" | "successful" | "failed" | "reversed" | string;
   amount_kobo: number;
   formatted_amount: string;
@@ -149,6 +150,8 @@ export interface StatementSummaryResponse {
 
 export interface TransactionFilters {
   transaction_type?: string;
+  destination_group?: "all" | "wallet" | "beneficiary";
+  flow?: "all" | "money_in" | "money_out";
   status?: string;
   wallet_id?: string;
   beneficiary_id?: string;
@@ -181,6 +184,12 @@ export function fetchTransactions(
 ): Promise<TransactionListResponse> {
   const params = new URLSearchParams();
   if (filters.transaction_type) params.set("transaction_type", filters.transaction_type);
+  if (filters.destination_group && filters.destination_group !== "all") {
+    params.set("destination_group", filters.destination_group);
+  }
+  if (filters.flow && filters.flow !== "all") {
+    params.set("flow", filters.flow);
+  }
   if (filters.status) params.set("status", filters.status);
   if (filters.wallet_id) params.set("wallet_id", filters.wallet_id);
   if (filters.beneficiary_id) params.set("beneficiary_id", filters.beneficiary_id);

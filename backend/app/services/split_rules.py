@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, time
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.beneficiary import Beneficiary
+from app.models.ledger import LedgerTransaction
 from app.models.split_execution import SplitExecution, SplitExecutionItem
 from app.models.split_rule import (
     VALID_SPLIT_RULE_STATUSES,
@@ -20,12 +21,14 @@ from app.models.split_rule import (
 from app.models.user import User
 from app.models.wallet import Wallet
 from app.schemas.split_rule import (
+    SplitRuleAllocationSegment,
     SplitRuleByDestinationResponse,
     SplitRuleCounts,
     SplitRuleDestinationSummary,
     SplitRuleDetailResponse,
     SplitRuleExecutionHistoryPlaceholder,
     SplitRuleListResponse,
+    SplitRuleOverviewSummary,
     SplitRuleRead,
     format_percentage_from_bps,
     parse_rule_value_for_method,
@@ -33,6 +36,8 @@ from app.schemas.split_rule import (
 from app.services.beneficiaries import mask_account_number
 from app.services.kyc import get_or_none_kyc_record, is_kyc_fully_approved
 from app.services.ledger import format_kobo_as_ngn
+from app.services.salary import LAGOS_TZ
+from app.services.split_planner import PlannableRule, plan_split
 
 
 class SplitRuleError(Exception):
@@ -229,6 +234,7 @@ def _serialize_rule(
     beneficiaries_by_id: dict[uuid.UUID, Beneficiary],
     kyc_approved: bool,
     kyc_reason: str | None,
+    allocated_this_month_kobo: int = 0,
 ) -> SplitRuleRead:
     dest_summary = _build_destination_summary(
         rule, wallets_by_id, beneficiaries_by_id
@@ -263,6 +269,8 @@ def _serialize_rule(
         operational_ready=operational_ready,
         operational_notice=operational_notice,
         destination=dest_summary,
+        allocated_this_month_kobo=allocated_this_month_kobo,
+        formatted_allocated_this_month=format_kobo_as_ngn(allocated_this_month_kobo),
         created_at=rule.created_at,
         updated_at=rule.updated_at,
     )
@@ -413,11 +421,182 @@ def create_split_rule(
     return _build_detail_response(db, user=user, rule=rule)
 
 
+def _current_lagos_month_start_utc() -> datetime:
+    now_lagos = datetime.now(LAGOS_TZ)
+    month_start_lagos = datetime.combine(
+        now_lagos.date().replace(day=1), time.min, tzinfo=LAGOS_TZ
+    )
+    return month_start_lagos.astimezone(UTC)
+
+
+def _compute_rule_overview_summary(
+    db: Session,
+    *,
+    user: User,
+    all_rules: list[SplitRule],
+    wallets_by_id: dict[uuid.UUID, Wallet],
+    beneficiaries_by_id: dict[uuid.UUID, Beneficiary],
+) -> tuple[SplitRuleOverviewSummary, dict[uuid.UUID, int]]:
+    """Compute monthly salary baseline, sequential allocation segments, and monthly rule totals."""
+    month_start_utc = _current_lagos_month_start_utc()
+
+    # Authoritative per-rule actual allocations executed this Lagos month
+    allocated_rows = db.execute(
+        select(
+            SplitExecutionItem.split_rule_id,
+            func.coalesce(func.sum(SplitExecutionItem.actual_amount_kobo), 0),
+        )
+        .join(SplitExecution, SplitExecutionItem.execution_id == SplitExecution.id)
+        .where(
+            SplitExecution.user_id == user.id,
+            SplitExecutionItem.status == "successful",
+            SplitExecutionItem.split_rule_id.is_not(None),
+            func.coalesce(
+                SplitExecutionItem.last_attempt_at, SplitExecution.created_at
+            )
+            >= month_start_utc,
+        )
+        .group_by(SplitExecutionItem.split_rule_id)
+    ).all()
+
+    allocated_by_rule_id: dict[uuid.UUID, int] = {
+        rule_id: int(amount)
+        for rule_id, amount in allocated_rows
+        if rule_id is not None
+    }
+
+    # Authoritative monthly salary baseline: sum of confirmed salary receipts this month,
+    # falling back to the latest confirmed salary deposit if current month has no credit yet.
+    salary_txs = list(
+        db.scalars(
+            select(LedgerTransaction)
+            .where(
+                LedgerTransaction.user_id == user.id,
+                LedgerTransaction.transaction_type == "salary_receipt",
+                LedgerTransaction.status == "successful",
+            )
+            .order_by(LedgerTransaction.created_at.desc())
+        ).all()
+    )
+
+    monthly_salary_sum = 0
+    latest_salary_kobo = 0
+    for tx in salary_txs:
+        tx_time = tx.settled_at or tx.created_at
+        if tx_time.tzinfo is None:
+            tx_time = tx_time.replace(tzinfo=UTC)
+        if latest_salary_kobo == 0:
+            latest_salary_kobo = tx.amount_kobo
+        if tx_time >= month_start_utc:
+            monthly_salary_sum += tx.amount_kobo
+
+    baseline_kobo = (
+        monthly_salary_sum
+        if monthly_salary_sum > 0
+        else (
+            latest_salary_kobo
+            if latest_salary_kobo > 0
+            else (user.monthly_salary_baseline_kobo or 0)
+        )
+    )
+
+    active_rules = [r for r in all_rules if r.status == "active"]
+    plannable_rules: list[PlannableRule] = []
+    rule_dest_names: dict[uuid.UUID, str] = {}
+    for rule in active_rules:
+        dest_id = (
+            rule.wallet_id
+            if rule.destination_type == "wallet"
+            else rule.beneficiary_id
+        )
+        if dest_id is None:
+            continue
+        dest_summary = _build_destination_summary(
+            rule, wallets_by_id, beneficiaries_by_id
+        )
+        rule_dest_names[rule.id] = dest_summary.name
+        plannable_rules.append(
+            PlannableRule(
+                rule_id=rule.id,
+                name=rule.name,
+                destination_type=rule.destination_type,  # type: ignore[arg-type]
+                destination_id=dest_id,
+                method=rule.method,  # type: ignore[arg-type]
+                value=rule.value,
+                priority=rule.priority,
+                created_at=rule.created_at,
+            )
+        )
+
+    segments: list[SplitRuleAllocationSegment] = []
+    if baseline_kobo > 0 and plannable_rules:
+        plan = plan_split(
+            salary_amount_kobo=baseline_kobo,
+            available_kobo=baseline_kobo,
+            rules=plannable_rules,
+        )
+        total_allocated_kobo = plan.planned_total_kobo
+        spend_remainder_kobo = plan.remaining_after_plan_kobo
+        allocation_pct = round((total_allocated_kobo / baseline_kobo) * 100, 1)
+        for item in plan.items:
+            if item.actual_amount_kobo <= 0:
+                continue
+            share_pct = round((item.actual_amount_kobo / baseline_kobo) * 100, 2)
+            segments.append(
+                SplitRuleAllocationSegment(
+                    rule_id=item.rule.rule_id,
+                    rule_name=item.rule.name,
+                    destination_name=rule_dest_names.get(
+                        item.rule.rule_id, item.rule.name
+                    ),
+                    destination_type=item.rule.destination_type,
+                    allocated_kobo=item.actual_amount_kobo,
+                    formatted_allocated=format_kobo_as_ngn(item.actual_amount_kobo),
+                    share_pct=share_pct,
+                )
+            )
+    else:
+        total_allocated_kobo = 0
+        spend_remainder_kobo = baseline_kobo
+        pct_total = 0.0
+        for pr in plannable_rules:
+            if pr.method == "percentage" and pct_total < 100.0:
+                raw_pct = float(format_percentage_from_bps(pr.value))
+                usable_pct = round(min(raw_pct, max(0.0, 100.0 - pct_total)), 2)
+                if usable_pct > 0:
+                    pct_total += usable_pct
+                    segments.append(
+                        SplitRuleAllocationSegment(
+                            rule_id=pr.rule_id,
+                            rule_name=pr.name,
+                            destination_name=rule_dest_names.get(pr.rule_id, pr.name),
+                            destination_type=pr.destination_type,
+                            allocated_kobo=0,
+                            formatted_allocated=f"{usable_pct:g}%",
+                            share_pct=usable_pct,
+                        )
+                    )
+        allocation_pct = round(min(100.0, pct_total), 1)
+
+    summary = SplitRuleOverviewSummary(
+        monthly_salary_baseline_kobo=baseline_kobo,
+        formatted_monthly_salary_baseline=format_kobo_as_ngn(baseline_kobo),
+        total_allocated_kobo=total_allocated_kobo,
+        formatted_total_allocated=format_kobo_as_ngn(total_allocated_kobo),
+        spend_remainder_kobo=spend_remainder_kobo,
+        formatted_spend_remainder=format_kobo_as_ngn(spend_remainder_kobo),
+        allocation_pct=allocation_pct,
+        segments=segments,
+    )
+    return summary, allocated_by_rule_id
+
+
 def list_split_rules(
     db: Session,
     *,
     user: User,
     status_filter: str | None = None,
+    search: str | None = None,
 ) -> SplitRuleListResponse:
     """List user's Split Rules sorted by priority ASC, created_at ASC (tie-breaker)."""
     normalized_filter: str | None = None
@@ -456,7 +635,14 @@ def list_split_rules(
 
     kyc_approved, kyc_reason = _check_kyc_eligibility(db, user)
     wallets_by_id, beneficiaries_by_id = _load_destinations_for_rules(
-        db, filtered_rows
+        db, all_active_rows
+    )
+    summary, allocated_by_rule_id = _compute_rule_overview_summary(
+        db,
+        user=user,
+        all_rules=all_active_rows,
+        wallets_by_id=wallets_by_id,
+        beneficiaries_by_id=beneficiaries_by_id,
     )
 
     serialized = [
@@ -466,15 +652,38 @@ def list_split_rules(
             beneficiaries_by_id=beneficiaries_by_id,
             kyc_approved=kyc_approved,
             kyc_reason=kyc_reason,
+            allocated_this_month_kobo=allocated_by_rule_id.get(rule.id, 0),
         )
         for rule in filtered_rows
     ]
+
+    q = search.strip().lower() if search else ""
+    if q:
+        serialized = [
+            item
+            for item in serialized
+            if q
+            in " ".join(
+                filter(
+                    None,
+                    [
+                        item.name,
+                        item.destination.name,
+                        item.destination.bank_name,
+                        item.destination.category,
+                        item.method,
+                        item.formatted_allocation,
+                    ],
+                )
+            ).lower()
+        ]
 
     return SplitRuleListResponse(
         rules=serialized,
         counts=counts,
         kyc_approved=kyc_approved,
         execution_blocked_reason=None if kyc_approved else kyc_reason,
+        summary=summary,
     )
 
 

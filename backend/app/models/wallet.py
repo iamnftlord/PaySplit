@@ -36,6 +36,8 @@ WalletCategory = Literal[
     "Other",
 ]
 
+WalletAccentColor = Literal["green", "coral", "violet", "blue"]
+
 VALID_WALLET_CATEGORIES: tuple[str, ...] = (
     "Savings",
     "Emergency",
@@ -51,6 +53,17 @@ WALLET_CATEGORY_LOOKUP: dict[str, str] = {
     cat.lower(): cat for cat in VALID_WALLET_CATEGORIES
 }
 
+VALID_WALLET_ACCENT_COLORS: tuple[str, ...] = (
+    "green",
+    "coral",
+    "violet",
+    "blue",
+)
+
+WALLET_ACCENT_COLOR_LOOKUP: dict[str, str] = {
+    color.lower(): color for color in VALID_WALLET_ACCENT_COLORS
+}
+
 
 class Wallet(Base):
     """Internal PaySplit goal wallet backed 1:1 by a double-entry ledger account."""
@@ -63,6 +76,10 @@ class Wallet(Base):
             "'Education', 'Travel', 'Investment', 'Other'"
             ")",
             name="category",
+        ),
+        CheckConstraint(
+            "accent_color IS NULL OR accent_color IN ('green', 'coral', 'violet', 'blue')",
+            name="accent_color",
         ),
         CheckConstraint(
             "target_amount_kobo IS NULL OR target_amount_kobo > 0",
@@ -89,6 +106,7 @@ class Wallet(Base):
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     category: Mapped[str] = mapped_column(String(32), nullable=False)
+    accent_color: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     target_amount_kobo: Mapped[Optional[int]] = mapped_column(
         BigInteger, nullable=True
     )

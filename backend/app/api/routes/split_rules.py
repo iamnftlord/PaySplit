@@ -82,12 +82,15 @@ def _raise_split_rule_http_error(exc: Exception) -> None:
 )
 def list_split_rules_route(
     status_filter: str | None = Query(default=None, alias="status", max_length=24),
+    search: str | None = Query(default=None, max_length=120),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_verified_email),
 ) -> SplitRuleListResponse:
-    """List user's Split Rules sorted by priority (1->10), optionally filtered by status."""
+    """List user's Split Rules sorted by priority (1->10), optionally filtered by status & search."""
     try:
-        return list_split_rules(db, user=current_user, status_filter=status_filter)
+        return list_split_rules(
+            db, user=current_user, status_filter=status_filter, search=search
+        )
     except SplitRuleValidationError as exc:
         _raise_split_rule_http_error(exc)
         raise  # pragma: no cover

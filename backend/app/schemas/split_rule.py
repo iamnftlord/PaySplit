@@ -210,8 +210,35 @@ class SplitRuleRead(BaseModel):
     operational_ready: bool
     operational_notice: str | None = None
     destination: SplitRuleDestinationSummary
+    allocated_this_month_kobo: int = 0
+    formatted_allocated_this_month: str = "₦0.00"
     created_at: datetime
     updated_at: datetime
+
+
+class SplitRuleAllocationSegment(BaseModel):
+    """Proportional slice of a monthly salary baseline allocated to one active rule."""
+
+    rule_id: uuid.UUID
+    rule_name: str
+    destination_name: str
+    destination_type: SplitDestinationType
+    allocated_kobo: int
+    formatted_allocated: str
+    share_pct: float
+
+
+class SplitRuleOverviewSummary(BaseModel):
+    """Aggregate monthly baseline, allocated total, and spend remainder overview."""
+
+    monthly_salary_baseline_kobo: int
+    formatted_monthly_salary_baseline: str
+    total_allocated_kobo: int
+    formatted_total_allocated: str
+    spend_remainder_kobo: int
+    formatted_spend_remainder: str
+    allocation_pct: float
+    segments: list[SplitRuleAllocationSegment] = []
 
 
 class SplitRuleCounts(BaseModel):
@@ -230,6 +257,7 @@ class SplitRuleListResponse(BaseModel):
     counts: SplitRuleCounts
     kyc_approved: bool
     execution_blocked_reason: str | None = None
+    summary: SplitRuleOverviewSummary | None = None
 
 
 class SplitRuleExecutionHistoryPlaceholder(BaseModel):

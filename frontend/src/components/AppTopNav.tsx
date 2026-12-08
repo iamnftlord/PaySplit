@@ -54,9 +54,8 @@ function PaySplitWordmark() {
 
 const TOP_TABS = [
   { label: "Dashboard", to: "/dashboard" },
-  { label: "Wallets", to: "/wallets" },
-  { label: "Beneficiaries", to: "/beneficiaries" },
   { label: "Transactions", to: "/transactions" },
+  { label: "Destination", to: "/destinations" },
   { label: "Split Rules", to: "/split-rules" },
 ] as const;
 
@@ -70,6 +69,11 @@ export function AppTopNav({
   const profileTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  const resolvedActiveTab =
+    activeTab === "Wallets" || activeTab === "Beneficiaries" || activeTab === "My Wallet"
+      ? "Destination"
+      : activeTab;
 
   const firstName = user?.first_name?.trim() || "User";
   const initial = firstName.charAt(0).toUpperCase();
@@ -122,7 +126,7 @@ export function AppTopNav({
           className="hidden h-full items-center gap-7 md:flex"
         >
           {TOP_TABS.map((tab) => {
-            const isActive = tab.label === activeTab;
+            const isActive = tab.label === resolvedActiveTab;
             return (
               <Link
                 key={tab.label}
@@ -233,7 +237,7 @@ export function AppTopNav({
         >
           <div className="flex flex-col gap-1">
             {TOP_TABS.map((tab) => {
-              const isActive = tab.label === activeTab;
+              const isActive = tab.label === resolvedActiveTab;
               return (
                 <Link
                   key={tab.label}

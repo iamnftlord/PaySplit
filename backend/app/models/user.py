@@ -4,7 +4,17 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING, Optional
 
-from sqlalchemy import Boolean, CheckConstraint, DateTime, Integer, String, Uuid, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Integer,
+    String,
+    Text,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
@@ -30,6 +40,10 @@ class User(Base):
             "expected_salary_day IS NULL OR (expected_salary_day >= 1 AND expected_salary_day <= 31)",
             name="expected_salary_day_range",
         ),
+        CheckConstraint(
+            "monthly_salary_baseline_kobo IS NULL OR monthly_salary_baseline_kobo >= 0",
+            name="monthly_salary_baseline_non_negative",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -52,6 +66,21 @@ class User(Base):
     )
     expected_salary_day: Mapped[Optional[int]] = mapped_column(
         Integer, nullable=True
+    )
+    employer_name: Mapped[Optional[str]] = mapped_column(
+        String(120), nullable=True
+    )
+    monthly_salary_baseline_kobo: Mapped[Optional[int]] = mapped_column(
+        BigInteger, nullable=True
+    )
+    salary_currency: Mapped[str] = mapped_column(
+        String(3), nullable=False, default="NGN", server_default="NGN"
+    )
+    profile_photo_data_url: Mapped[Optional[str]] = mapped_column(
+        Text, nullable=True
+    )
+    password_updated_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default="true"

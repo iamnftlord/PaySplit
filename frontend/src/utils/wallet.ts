@@ -1,11 +1,11 @@
 import type { WalletCategory } from "../api/wallets";
 
-/** Parse an optional Naira string (e.g. "150,000.50") to exact integer kobo without float drift. */
+/** Parse an optional Naira string (e.g. "₦1,500,000" or "150,000.50") to exact integer kobo without float drift. */
 export function parseOptionalNairaToKobo(raw: string): {
   kobo: number | null;
   error: string | null;
 } {
-  const cleaned = raw.replace(/,/g, "").trim();
+  const cleaned = raw.replace(/[₦,\s]/g, "").trim();
   if (!cleaned) {
     return { kobo: null, error: null };
   }

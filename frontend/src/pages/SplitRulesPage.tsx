@@ -1,132 +1,177 @@
-import { useCallback, useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import {
-  fetchExpectedSalaryDate,
-  type ExpectedSalaryScheduleResponse,
-} from "../api/salary";
-import {
-  fetchSplitExecutions,
-  previewRunNow,
-  type RunNowPreviewResponse,
-  type SplitExecutionRead,
-} from "../api/splitExecutions";
-import {
+  activateSplitRule,
+  deleteSplitRule,
   fetchSplitRules,
   pauseSplitRule,
   resumeSplitRule,
+  type SplitDestinationType,
+  type SplitRuleDetailResponse,
   type SplitRuleFilter,
   type SplitRuleListResponse,
   type SplitRuleRead,
 } from "../api/splitRules";
 import { AppTopNav } from "../components/AppTopNav";
-import { RunNowModal } from "../components/RunNowModal";
+import { CreateSplitRuleModal } from "../components/CreateSplitRuleModal";
+import { DestinationModalShell } from "../components/DestinationModalShell";
 import { useAuth } from "../context/AuthContext";
 
 interface SplitRulesLocationState {
   notice?: string;
 }
 
-type HistoryStatusFilter =
-  | "all"
-  | "successful"
-  | "partially_completed"
-  | "pending"
-  | "failed";
+type RulesTableFilter = "all" | "active" | "paused";
 
-function formatShortDate(iso: string | null): string {
-  if (!iso) return "Not configured";
-  const parsed = new Date(iso.includes("T") ? iso : `${iso}T00:00:00`);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleDateString("en-NG", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+const PAGE_SIZE = 10;
+
+const SEGMENT_PALETTE = [
+  {
+    dotClass: "bg-[#249AF3]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #249AF3 0px, #249AF3 5px, #1788E0 5px, #1788E0 10px)",
+  },
+  {
+    dotClass: "bg-[#06B6D4]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #06B6D4 0px, #06B6D4 5px, #0891B2 5px, #0891B2 10px)",
+  },
+  {
+    dotClass: "bg-[#0A0D14]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #0A0D14 0px, #0A0D14 5px, #1F2633 5px, #1F2633 10px)",
+  },
+  {
+    dotClass: "bg-[#0B4F6C]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #0B4F6C 0px, #0B4F6C 5px, #0E6285 5px, #0E6285 10px)",
+  },
+  {
+    dotClass: "bg-[#0B3B8C]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #0B3B8C 0px, #0B3B8C 5px, #134AA8 5px, #134AA8 10px)",
+  },
+  {
+    dotClass: "bg-[#249AF3]",
+    stripeBg:
+      "repeating-linear-gradient(-45deg, #249AF3 0px, #249AF3 5px, #1788E0 5px, #1788E0 10px)",
+  },
+] as const;
+
+function formatWholeOrKoboNaira(amountKobo: number, fallbackFormatted?: string): string {
+  if (!Number.isFinite(amountKobo)) return fallbackFormatted ?? "₦0";
+  if (amountKobo % 100 === 0) {
+    return `₦${Math.abs(amountKobo / 100).toLocaleString("en-NG", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 0,
+    })}`;
+  }
+  return (
+    fallbackFormatted ??
+    `₦${(amountKobo / 100).toLocaleString("en-NG", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`
+  );
 }
 
-function formatDateTime(iso: string): string {
+function formatRuleMethodDisplay(rule: SplitRuleRead): string {
+  if (rule.method === "fixed") {
+    return formatWholeOrKoboNaira(rule.value_kobo ?? rule.value, rule.formatted_allocation);
+  }
+  return rule.formatted_allocation;
+}
+
+function formatDestinationDisplay(rule: SplitRuleRead): string {
+  if (rule.destination_type === "beneficiary") {
+    return rule.destination.bank_name
+      ? `${rule.destination.name} (${rule.destination.bank_name})`
+      : rule.destination.name;
+  }
+  return `${rule.destination.name} (wallet)`;
+}
+
+function formatRuleDateTime(iso: string | null): string {
+  if (!iso) return "—";
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString("en-NG", {
+
+  const datePart = parsed.toLocaleDateString("en-US", {
     month: "short",
     day: "numeric",
     year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
   });
+  const timePart = parsed
+    .toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    })
+    .replace(/\s+/g, "");
+
+  return `${datePart} | ${timePart}`;
 }
 
-function RuleStatusBadge({ rule }: { rule: SplitRuleRead }) {
-  if (rule.status === "active" && !rule.operational_ready) {
-    return (
-      <span className="inline-flex items-center rounded-full bg-[#FFFAEB] px-2.5 py-0.5 text-[11.5px] font-medium text-[#B54708]">
-        Active • Awaiting Eligibility
-      </span>
-    );
-  }
-  if (rule.status === "active") {
-    return (
-      <span className="inline-flex items-center rounded-full bg-[#ECFDF3] px-2.5 py-0.5 text-[11.5px] font-medium text-[#067647]">
-        Active
-      </span>
-    );
-  }
-  if (rule.status === "paused") {
-    return (
-      <span className="inline-flex items-center rounded-full bg-[#FFFAEB] px-2.5 py-0.5 text-[11.5px] font-medium text-[#B54708]">
-        Paused
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center rounded-full bg-[#F2F4F7] px-2.5 py-0.5 text-[11.5px] font-medium text-[#475467]">
-      Draft
-    </span>
-  );
+interface SplitRulesPageProps {
+  initialCreateOpen?: boolean;
 }
 
-function ExecutionStatusBadge({ status }: { status: SplitExecutionRead["status"] }) {
-  const styles: Record<SplitExecutionRead["status"], string> = {
-    successful: "bg-[#ECFDF3] text-[#067647]",
-    partially_completed: "bg-[#FFFAEB] text-[#B54708]",
-    pending: "bg-[#FFFAEB] text-[#B54708]",
-    processing: "bg-[#F0F9FF] text-[#026AA2]",
-    failed: "bg-[#FEF2F2] text-[#B42318]",
-  };
-  return (
-    <span
-      className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11.5px] font-medium capitalize ${styles[status]}`}
-    >
-      {status.replace(/_/g, " ")}
-    </span>
-  );
-}
-
-export function SplitRulesPage() {
+export function SplitRulesPage({
+  initialCreateOpen = false,
+}: SplitRulesPageProps) {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { token } = useAuth();
 
   const initialNotice =
     (location.state as SplitRulesLocationState | null)?.notice ?? null;
 
-  const [filter, setFilter] = useState<SplitRuleFilter>("all");
-  const [historyFilter, setHistoryFilter] = useState<HistoryStatusFilter>("all");
-  const [data, setData] = useState<SplitRuleListResponse | null>(null);
-  const [executions, setExecutions] = useState<SplitExecutionRead[]>([]);
-  const [expectedSchedule, setExpectedSchedule] =
-    useState<ExpectedSalaryScheduleResponse | null>(null);
-  const [runNowPreview, setRunNowPreview] =
-    useState<RunNowPreviewResponse | null>(null);
+  const queryDestTypeRaw = searchParams.get("destinationType");
+  const initialDestType: SplitDestinationType | undefined =
+    queryDestTypeRaw === "beneficiary"
+      ? "beneficiary"
+      : queryDestTypeRaw === "wallet"
+        ? "wallet"
+        : undefined;
+  const initialDestId = searchParams.get("destinationId") ?? undefined;
 
-  const [runNowOpen, setRunNowOpen] = useState(false);
+  const [createModalOpen, setCreateModalOpen] = useState(initialCreateOpen);
+  const [filter, setFilter] = useState<RulesTableFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [data, setData] = useState<SplitRuleListResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyRuleId, setBusyRuleId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<SplitRuleRead | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(initialNotice);
 
-  const loadData = useCallback(
+  useEffect(() => {
+    if (initialCreateOpen) {
+      setCreateModalOpen(true);
+    }
+  }, [initialCreateOpen]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch((prev) => {
+        if (prev !== searchQuery) {
+          setCurrentPage(1);
+        }
+        return searchQuery;
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchQuery]);
+
+  const loadRules = useCallback(
     async (signal?: AbortSignal) => {
       if (!token) {
         setLoading(false);
@@ -134,29 +179,20 @@ export function SplitRulesPage() {
       }
       setLoading(true);
       try {
-        const [rulesRes, execRes, scheduleRes, previewRes] = await Promise.all([
-          fetchSplitRules(token, filter, signal),
-          fetchSplitExecutions(
-            token,
-            { limit: 25, status: historyFilter },
-            signal
-          ),
-          fetchExpectedSalaryDate(token, signal),
-          previewRunNow(token, signal),
-        ]);
+        const res = await fetchSplitRules(
+          token,
+          filter as SplitRuleFilter,
+          signal,
+          debouncedSearch.trim() || undefined
+        );
         if (!signal?.aborted) {
-          setData(rulesRes);
-          setExecutions(execRes.executions);
-          setExpectedSchedule(scheduleRes);
-          setRunNowPreview(previewRes);
+          setData(res);
           setError(null);
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         setError(
-          err instanceof ApiError
-            ? err.message
-            : "Unable to load split rules and history."
+          err instanceof ApiError ? err.message : "Unable to load split rules."
         );
       } finally {
         if (!signal?.aborted) {
@@ -164,17 +200,58 @@ export function SplitRulesPage() {
         }
       }
     },
-    [token, filter, historyFilter]
+    [token, filter, debouncedSearch]
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    void loadData(controller.signal);
+    void loadRules(controller.signal);
     return () => controller.abort();
-  }, [loadData]);
+  }, [loadRules]);
 
-  async function handleTogglePauseResume(rule: SplitRuleRead) {
+  const rules = data?.rules ?? [];
+  const totalPages = Math.max(1, Math.ceil(rules.length / PAGE_SIZE));
+  const safePage = Math.min(currentPage, totalPages);
+
+  const pagedRules = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return rules.slice(start, start + PAGE_SIZE);
+  }, [rules, safePage]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filter, debouncedSearch, safePage, rules.length]);
+
+  const allSelected =
+    pagedRules.length > 0 && pagedRules.every((r) => selectedIds.has(r.id));
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedIds(new Set());
+    } else {
+      setSelectedIds(new Set(pagedRules.map((r) => r.id)));
+    }
+  }
+
+  function toggleRowSelection(ruleId: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ruleId)) {
+        next.delete(ruleId);
+      } else {
+        next.add(ruleId);
+      }
+      return next;
+    });
+  }
+
+  async function handleToggleStatus(rule: SplitRuleRead) {
     if (!token) return;
+    if (rule.status === "draft" && !rule.destination.available) {
+      navigate(`/split-rules/${rule.id}`);
+      return;
+    }
+
     setError(null);
     setBusyRuleId(rule.id);
     try {
@@ -184,9 +261,16 @@ export function SplitRulesPage() {
       } else if (rule.status === "paused") {
         await resumeSplitRule(token, rule.id);
         setNotice(`Rule "${rule.name}" resumed.`);
+      } else {
+        await activateSplitRule(token, rule.id);
+        setNotice(`Rule "${rule.name}" activated.`);
       }
-      await loadData();
+      await loadRules();
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && rule.status === "draft") {
+        navigate(`/split-rules/${rule.id}`);
+        return;
+      }
       setError(
         err instanceof ApiError
           ? err.message
@@ -197,152 +281,106 @@ export function SplitRulesPage() {
     }
   }
 
-  const rules = data?.rules ?? [];
-  const counts = data?.counts ?? { all: 0, active: 0, paused: 0, draft: 0 };
-  const canRunNow = Boolean(runNowPreview?.eligible);
+  function handleCloseCreateModal() {
+    setCreateModalOpen(false);
+    if (location.pathname === "/split-rules/new") {
+      navigate("/split-rules", { replace: true });
+    }
+  }
+
+  function handleRuleCreated(
+    detail: SplitRuleDetailResponse,
+    activated: boolean,
+    activationNotice?: string | null
+  ) {
+    setCreateModalOpen(false);
+    setNotice(
+      activationNotice ??
+        (activated
+          ? `Split rule "${detail.rule.name}" created and activated.`
+          : `Draft split rule "${detail.rule.name}" saved.`)
+    );
+    if (location.pathname === "/split-rules/new") {
+      navigate("/split-rules", { replace: true });
+    }
+    void loadRules();
+  }
+
+  async function handleConfirmDelete() {
+    if (!token || !deleteTarget) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      const res = await deleteSplitRule(token, deleteTarget.id);
+      setNotice(res.message);
+      setDeleteTarget(null);
+      await loadRules();
+    } catch (err) {
+      setError(
+        err instanceof ApiError ? err.message : "Could not delete split rule."
+      );
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  const summary = data?.summary;
+  const baselineKobo = summary?.monthly_salary_baseline_kobo ?? 0;
+  const totalAllocatedKobo = summary?.total_allocated_kobo ?? 0;
+  const spendRemainderKobo = summary?.spend_remainder_kobo ?? 0;
+  const allocationPct = summary?.allocation_pct ?? 0;
+  const segments = summary?.segments ?? [];
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] font-sans text-[#101828]">
+    <div className="min-h-screen bg-[#F7F8FA] text-[#101828] font-sans">
       <AppTopNav activeTab="Split Rules" />
 
-      {/* Atmospheric Dark Header */}
-      <section
-        aria-label="Split rules and history overview"
-        className="relative overflow-hidden text-[#FFFFFF]"
-        style={{
-          background:
-            "radial-gradient(50% 130% at 50% 45%, #072844 0%, #041525 58%, #020810 100%)",
-        }}
-      >
-        <div className="mx-auto flex max-w-[1200px] flex-col gap-5 px-4 py-7 sm:px-8 lg:flex-row lg:items-end lg:justify-between">
+      <main className="mx-auto max-w-[1200px] px-4 py-6 sm:px-8 sm:py-7">
+        {/* Header Row: Title + Breadcrumb left, + Add New Rule CTA right */}
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="m-0 text-[12px] font-medium tracking-wide text-[#7DD3FC] uppercase">
-              Priority Allocation &amp; Audit History
-            </p>
-            <h1 className="mt-1 mb-0 text-[26px] font-semibold tracking-[-0.02em] text-[#FFFFFF] sm:text-[30px]">
-              Split Rules &amp; History
+            <h1 className="m-0 text-[22px] font-semibold tracking-[-0.02em] text-[#101828] sm:text-[24px]">
+              Split Rules
             </h1>
-            <p className="mt-1.5 mb-0 max-w-[580px] text-[13.5px] leading-relaxed text-[#98A2B3]">
-              Manage allocation rules in ascending priority order (1 → 10), track your next
-              expected salary split cycle, and audit every historical distribution.
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => navigate("/dashboard")}
-              className="inline-flex h-[42px] cursor-pointer items-center rounded-[12px] border border-white/20 bg-white/5 px-4 text-[13.5px] font-medium text-[#FFFFFF] transition-colors hover:bg-white/10"
+            <nav
+              aria-label="Breadcrumb"
+              className="mt-1 flex items-center gap-1.5 text-[12.5px]"
             >
-              Back to Dashboard
-            </button>
-
-            {/* 10.4: Run Now appears strictly when eligible unallocated salary funds & rules exist */}
-            {canRunNow && (
-              <button
-                type="button"
-                onClick={() => setRunNowOpen(true)}
-                className="inline-flex h-[42px] cursor-pointer items-center rounded-[12px] border border-[#38BDF8]/50 bg-[#0C2B46] px-4 text-[13.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#12395B]"
+              <Link
+                to="/dashboard"
+                className="font-medium text-[#249AF3] no-underline hover:underline"
               >
-                Run Now
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => navigate("/split-rules/new")}
-              className="inline-flex h-[42px] cursor-pointer items-center gap-1.5 rounded-[12px] border-0 bg-[#249AF3] px-4 text-[13.5px] font-medium text-[#FFFFFF] transition-colors hover:bg-[#1A8CE3]"
-            >
-              <span>+ Create Split Rule</span>
-            </button>
+                Dashboard
+              </Link>
+              <span className="text-[#98A2B3]">/</span>
+              <span className="text-[#667085]">Split Rules</span>
+            </nav>
           </div>
-        </div>
-      </section>
 
-      {/* Key Split & Schedule Summary Strip (10.4) */}
-      <section aria-label="Split schedule and funds overview" className="border-b border-[#EAECF0] bg-[#FFFFFF]">
-        <div className="mx-auto grid max-w-[1200px] grid-cols-1 gap-4 px-4 py-5 sm:grid-cols-2 sm:px-8 lg:grid-cols-4">
           <button
             type="button"
-            onClick={() => navigate("/salary-account")}
-            className="w-full cursor-pointer rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 text-left shadow-[0_1px_2px_rgba(16,24,40,0.03)] transition-colors hover:border-[#D0D5DD]"
+            onClick={() => setCreateModalOpen(true)}
+            className="inline-flex h-[42px] w-full shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[10px] border-0 bg-[#249AF3] px-4 text-[13px] font-medium text-[#FFFFFF] shadow-xs transition-colors hover:bg-[#198CE6] sm:w-auto"
           >
-            <p className="m-0 text-[12.5px] font-medium text-[#667085]">
-              Next Expected Split Date
-            </p>
-            <p className="mt-1.5 mb-0 text-[22px] font-semibold tracking-[-0.02em] text-[#101828]">
-              {formatShortDate(expectedSchedule?.next_expected_date ?? null)}
-            </p>
-            <p className="mt-1 mb-0 text-[11.5px] text-[#667085]">
-              {expectedSchedule?.expected_salary_day
-                ? `${expectedSchedule.status_label} • Estimate only`
-                : "Set pay day on Salary Account →"}
-            </p>
+            <span>+</span>
+            <span>Add New Rule</span>
           </button>
+        </header>
 
-          <div className="rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
-            <p className="m-0 text-[12.5px] font-medium text-[#667085]">
-              Unallocated Salary Balance
-            </p>
-            <p className="mt-1.5 mb-0 text-[22px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
-              {runNowPreview?.formatted_available_funds ?? "₦0.00"}
-            </p>
-            <p className="mt-1 mb-0 truncate text-[11.5px] text-[#667085]">
-              {canRunNow
-                ? `Eligible to split ${runNowPreview?.formatted_planned_total}`
-                : runNowPreview?.reason || "No eligible unallocated balance"}
-            </p>
-          </div>
-
-          <div className="rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
-            <p className="m-0 text-[12.5px] font-medium text-[#667085]">
-              Active Split Rules
-            </p>
-            <p className="mt-1.5 mb-0 text-[22px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
-              {counts.active}{" "}
-              <span className="text-[14px] font-normal text-[#667085]">
-                of {counts.all} configured
-              </span>
-            </p>
-            <p className="mt-1 mb-0 text-[11.5px] text-[#667085]">
-              {counts.paused} paused • {counts.draft} draft
-            </p>
-          </div>
-
-          <div className="rounded-[16px] border border-[#EAECF0] bg-[#FFFFFF] p-4 shadow-[0_1px_2px_rgba(16,24,40,0.03)]">
-            <p className="m-0 text-[12.5px] font-medium text-[#667085]">
-              Recorded Executions
-            </p>
-            <p className="mt-1.5 mb-0 text-[22px] font-semibold tracking-[-0.02em] text-[#101828] tabular-nums">
-              {executions.length}
-            </p>
-            <p className="mt-1 mb-0 text-[11.5px] text-[#667085]">
-              Automatic &amp; manual split runs
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Main Content */}
-      <main className="mx-auto max-w-[1200px] space-y-6 px-4 py-6 sm:px-8">
         {data && !data.kyc_approved && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[16px] border border-[#FEDF89] bg-[#FFFAEB] px-5 py-4 text-[13.5px] text-[#B54708]"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#FEDF89] bg-[#FFFAEB] px-4 py-3 text-[13px] text-[#B54708]"
           >
-            <div>
-              <p className="m-0 font-semibold text-[#93370D]">
-                Drafting enabled • Activation &amp; execution require KYC Approval
-              </p>
-              <p className="mt-0.5 mb-0 text-[13px] text-[#B54708]">
-                {data.execution_blocked_reason ||
-                  "You can save and review draft split rules now, then activate them once your KYC is approved."}
-              </p>
-            </div>
+            <span>
+              {data.execution_blocked_reason ||
+                "You can draft and prioritize split rules now; KYC approval is required before activating them."}
+            </span>
             <button
               type="button"
               onClick={() => navigate("/kyc")}
-              className="h-[38px] shrink-0 cursor-pointer rounded-[10px] border border-[#F59E0B] bg-[#FFFFFF] px-3.5 text-[13px] font-semibold text-[#93370D] hover:bg-[#FFFBEB]"
+              className="h-[34px] shrink-0 cursor-pointer rounded-[8px] border border-[#F59E0B] bg-[#FFFFFF] px-3 text-[12.5px] font-semibold text-[#93370D] hover:bg-[#FFFBEB]"
             >
               Complete KYC
             </button>
@@ -352,7 +390,7 @@ export function SplitRulesPage() {
         {notice && (
           <div
             role="status"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[#ABEFC6] bg-[#ECFDF3] px-4 py-3 text-[13.5px] text-[#067647]"
+            className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[12px] border border-[#ABEFC6] bg-[#ECFDF3] px-4 py-3 text-[13px] text-[#067647]"
           >
             <span>{notice}</span>
             <button
@@ -368,331 +406,689 @@ export function SplitRulesPage() {
         {error && (
           <div
             role="alert"
-            className="rounded-[14px] border border-[#FECACA] bg-[#FEF2F2] px-4 py-3 text-[13.5px] text-[#991B1B]"
+            className="mt-4 rounded-[12px] border border-[#FECDCA] bg-[#FEF3F2] px-4 py-3 text-[13px] text-[#B42318]"
           >
             {error}
           </div>
         )}
 
-        {/* Section 1: Configured Rules */}
-        <section aria-label="Configured split rules" className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div
-              role="tablist"
-              aria-label="Filter split rules by status"
-              className="inline-flex flex-wrap gap-1.5 rounded-[14px] border border-[#EAECF0] bg-[#FFFFFF] p-1"
-            >
-              {(
-                [
-                  { key: "all", label: `All Rules (${counts.all})` },
-                  { key: "active", label: `Active (${counts.active})` },
-                  { key: "paused", label: `Paused (${counts.paused})` },
-                  { key: "draft", label: `Draft (${counts.draft})` },
-                ] as const
-              ).map((tab) => {
-                const selected = filter === tab.key;
-                return (
-                  <button
-                    key={tab.key}
-                    type="button"
-                    role="tab"
-                    aria-selected={selected}
-                    onClick={() => setFilter(tab.key)}
-                    className={[
-                      "cursor-pointer rounded-[10px] border-0 px-3.5 py-1.5 text-[13px] font-medium transition-colors",
-                      selected
-                        ? "bg-[#249AF3] text-[#FFFFFF]"
-                        : "bg-transparent text-[#475467] hover:bg-[#F9FAFB] hover:text-[#101828]",
-                    ].join(" ")}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
+        {/* Top Allocation Overview Card */}
+        <section
+          aria-label="Salary allocation overview"
+          style={{
+            background: "linear-gradient(180deg, #F0F8FF 0%, #FFFFFF 55%)",
+          }}
+          className="mt-5 rounded-[20px] border border-[#EAECF0] p-5 shadow-[0_1px_2px_rgba(16,24,40,0.03)] sm:p-6"
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <p className="m-0 text-[12px] font-medium text-[#667085]">
+                Monthly Salary Baseline
+              </p>
+              <p className="mt-1 mb-0 text-[28px] font-semibold tracking-[-0.025em] text-[#101828] tabular-nums sm:text-[32px]">
+                {formatWholeOrKoboNaira(
+                  baselineKobo,
+                  summary?.formatted_monthly_salary_baseline
+                )}
+              </p>
             </div>
 
-            <span className="text-[12.5px] text-[#667085]">
-              Sorted by execution priority (1 → 10)
+            <div className="flex flex-wrap items-start gap-6 sm:gap-8 sm:text-right">
+              <div>
+                <p className="m-0 text-[12px] font-medium text-[#667085]">
+                  Total Allocated
+                </p>
+                <p className="mt-1 mb-0 text-[18px] font-semibold tracking-[-0.015em] text-[#101828] tabular-nums sm:text-[19px]">
+                  {formatWholeOrKoboNaira(
+                    totalAllocatedKobo,
+                    summary?.formatted_total_allocated
+                  )}
+                </p>
+              </div>
+
+              <div>
+                <p className="m-0 text-[12px] font-medium text-[#667085]">
+                  Spend Account Remainder
+                </p>
+                <p className="mt-1 mb-0 text-[18px] font-semibold tracking-[-0.015em] text-[#12B76A] tabular-nums sm:text-[19px]">
+                  {formatWholeOrKoboNaira(
+                    spendRemainderKobo,
+                    summary?.formatted_spend_remainder
+                  )}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Allocation Progress Label Row */}
+          <div className="mt-6 flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+            <p className="m-0 text-[#475467]">
+              Allocation Progress:{" "}
+              <span className="font-semibold text-[#101828] tabular-nums">
+                {Math.round(allocationPct)}% of Salary
+              </span>
+            </p>
+            <span className="text-[#667085] tabular-nums">
+              {formatWholeOrKoboNaira(
+                spendRemainderKobo,
+                summary?.formatted_spend_remainder
+              )}{" "}
+              unallocated
             </span>
           </div>
 
-          {loading ? (
-            <div className="h-[200px] animate-pulse rounded-[20px] border border-[#EAECF0] bg-[#FFFFFF]" />
-          ) : rules.length === 0 ? (
-            <div className="rounded-[22px] border border-dashed border-[#D0D5DD] bg-[#FFFFFF] px-6 py-10 text-center shadow-xs">
-              <h2 className="m-0 text-[18px] font-semibold text-[#101828]">
-                {filter === "all"
-                  ? "No Split Rules Configured Yet"
-                  : `No ${filter} split rules found`}
-              </h2>
-              <p className="mx-auto mt-2 mb-0 max-w-[460px] text-[13.5px] leading-relaxed text-[#475467]">
-                {filter === "all"
-                  ? "Create one split rule per Wallet or Beneficiary to define fixed amounts or salary percentages and set execution priority."
-                  : `You don't have any ${filter} rules right now.`}
-              </p>
-              <div className="mt-5 flex flex-wrap justify-center gap-2.5">
-                {filter !== "all" && (
-                  <button
-                    type="button"
-                    onClick={() => setFilter("all")}
-                    className="h-[40px] cursor-pointer rounded-[11px] border border-[#D0D5DD] bg-[#FFFFFF] px-4 text-[13px] font-medium text-[#344054]"
-                  >
-                    Show All Rules
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => navigate("/split-rules/new")}
-                  className="h-[40px] cursor-pointer rounded-[11px] border-0 bg-[#249AF3] px-5 text-[13px] font-medium text-[#FFFFFF]"
+          {/* Segmented Striped Allocation Bar */}
+          <div
+            role="img"
+            aria-label={`Salary allocation progress bar showing ${Math.round(allocationPct)}% allocated`}
+            className="mt-2.5 flex h-[22px] w-full overflow-hidden rounded-[8px] bg-[#F2F4F7]"
+          >
+            {segments.map((seg, idx) => {
+              const style = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
+              return (
+                <div
+                  key={seg.rule_id}
+                  title={`${seg.destination_name}: ${seg.formatted_allocated} (${seg.share_pct}%)`}
+                  style={{
+                    width: `${seg.share_pct}%`,
+                    minWidth: seg.share_pct > 0 ? "6px" : undefined,
+                    background: style.stripeBg,
+                  }}
+                  className="h-full transition-all duration-300 first:rounded-l-[8px]"
+                />
+              );
+            })}
+          </div>
+
+          {/* Legend */}
+          <div className="mt-3.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12px] text-[#475467]">
+            {segments.map((seg, idx) => {
+              const style = SEGMENT_PALETTE[idx % SEGMENT_PALETTE.length];
+              return (
+                <span
+                  key={seg.rule_id}
+                  className="inline-flex items-center gap-1.5"
                 >
-                  + Create Split Rule
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {rules.map((rule) => {
-                const busy = busyRuleId === rule.id;
-                return (
-                  <article
-                    key={rule.id}
-                    className="flex flex-col justify-between gap-4 rounded-[18px] border border-[#EAECF0] bg-[#FFFFFF] p-5 shadow-xs transition-all hover:border-[#D0D5DD] lg:flex-row lg:items-center"
-                  >
-                    <div className="flex min-w-0 items-start gap-4">
-                      <span
-                        title={`Priority ${rule.priority}`}
-                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[12px] bg-[#0D283A] text-[14px] font-semibold text-[#FFFFFF]"
-                      >
-                        P{rule.priority}
-                      </span>
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h2 className="m-0 text-[16px] font-semibold text-[#101828]">
-                            {rule.name}
-                          </h2>
-                          <RuleStatusBadge rule={rule} />
-                        </div>
-                        <p className="mt-1 mb-0 text-[13px] text-[#475467]">
-                          <span className="capitalize">{rule.destination_type}</span>:{" "}
-                          <strong className="font-medium text-[#101828]">
-                            {rule.destination.name}
-                          </strong>
-                          {rule.destination.bank_name
-                            ? ` • ${rule.destination.bank_name} (${rule.destination.account_number_masked})`
-                            : rule.destination.category
-                              ? ` • ${rule.destination.category}`
-                              : ""}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#F2F4F7] pt-3 lg:border-t-0 lg:pt-0">
-                      <div className="text-left lg:text-right">
-                        <p className="m-0 text-[11.5px] font-medium uppercase tracking-wide text-[#667085]">
-                          {rule.method === "fixed" ? "Fixed Amount" : "% of Salary"}
-                        </p>
-                        <p className="mt-0.5 mb-0 text-[18px] font-semibold text-[#101828] tabular-nums">
-                          {rule.formatted_allocation}
-                        </p>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        {rule.status === "draft" ? (
-                          <button
-                            type="button"
-                            onClick={() => navigate(`/split-rules/${rule.id}`)}
-                            className="h-[36px] cursor-pointer rounded-[10px] border-0 bg-[#249AF3] px-3.5 text-[13px] font-medium text-[#FFFFFF] hover:bg-[#1A8CE3]"
-                          >
-                            Review &amp; Activate
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void handleTogglePauseResume(rule)}
-                            className="h-[36px] cursor-pointer rounded-[10px] border border-[#D0D5DD] bg-[#FFFFFF] px-3.5 text-[13px] font-medium text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-60"
-                          >
-                            {busy
-                              ? "Updating..."
-                              : rule.status === "active"
-                                ? "Pause"
-                                : "Resume"}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/split-rules/${rule.id}`)}
-                          className="h-[36px] cursor-pointer rounded-[10px] border border-[#EAECF0] bg-[#F8FAFC] px-3.5 text-[13px] font-medium text-[#101828] hover:bg-[#F2F4F7]"
-                        >
-                          View / Edit
-                        </button>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )}
+                  <span
+                    aria-hidden="true"
+                    className={`inline-block h-2 w-2 rounded-full ${style.dotClass}`}
+                  />
+                  <span>{seg.destination_name}</span>
+                </span>
+              );
+            })}
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className="inline-block h-2 w-2 rounded-full bg-[#D0D5DD]"
+              />
+              <span>Spend Balance</span>
+            </span>
+          </div>
         </section>
 
-        {/* Section 2: Split Execution History (FR-20 / 10.1 / 10.4) */}
+        {/* Bottom Card: All Salary Rules */}
         <section
-          aria-labelledby="split-history-heading"
-          className="rounded-[22px] border border-[#EAECF0] bg-[#FFFFFF] p-6 shadow-xs"
+          aria-labelledby="all-salary-rules-heading"
+          className="mt-5 rounded-[20px] border border-[#EAECF0] bg-[#FFFFFF] shadow-[0_1px_2px_rgba(16,24,40,0.03)]"
         >
-          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-            <div>
-              <h2
-                id="split-history-heading"
-                className="m-0 text-[18px] font-semibold text-[#101828]"
-              >
-                Split Execution History
-              </h2>
-              <p className="mt-0.5 mb-0 text-[13px] text-[#667085]">
-                Complete audit history of automatic and manual salary splits. Open any run to
-                inspect rule-by-rule breakdowns and receipts.
-              </p>
-            </div>
+          {/* Card Toolbar */}
+          <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-5">
+            <h2
+              id="all-salary-rules-heading"
+              className="m-0 text-[15.5px] font-medium text-[#101828]"
+            >
+              All Salary Rules
+            </h2>
 
-            <div className="inline-flex flex-wrap gap-1 rounded-[12px] bg-[#F2F4F7] p-1 text-[12px]">
-              {(
-                [
-                  { key: "all", label: "All" },
-                  { key: "successful", label: "Successful" },
-                  { key: "partially_completed", label: "Partial" },
-                  { key: "pending", label: "Pending" },
-                  { key: "failed", label: "Failed" },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  onClick={() => setHistoryFilter(tab.key)}
-                  className={[
-                    "cursor-pointer rounded-[8px] border-0 px-2.5 py-1 font-medium transition-colors",
-                    historyFilter === tab.key
-                      ? "bg-[#FFFFFF] text-[#101828] shadow-xs"
-                      : "bg-transparent text-[#667085] hover:text-[#101828]",
-                  ].join(" ")}
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+              <div className="relative w-full sm:w-[190px]">
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#98A2B3"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
                 >
-                  {tab.label}
-                </button>
-              ))}
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search"
+                  aria-label="Search split rules"
+                  className="h-[36px] w-full rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] pl-9 pr-3 text-[13px] text-[#101828] placeholder:text-[#98A2B3] focus:border-[#249AF3] focus:outline-none"
+                />
+              </div>
+
+              <div
+                role="tablist"
+                aria-label="Filter split rules"
+                className="inline-flex w-full items-center rounded-[10px] border border-[#EAECF0] bg-[#FAFAFB] p-[3px] sm:w-auto"
+              >
+                {(
+                  [
+                    { key: "all", label: "All" },
+                    { key: "active", label: "Active" },
+                    { key: "paused", label: "Paused" },
+                  ] as const
+                ).map((tab) => {
+                  const isActive = filter === tab.key;
+                  return (
+                    <button
+                      key={tab.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      onClick={() => {
+                        setFilter(tab.key);
+                        setCurrentPage(1);
+                      }}
+                      className={[
+                        "flex-1 cursor-pointer rounded-[7px] px-3 py-1 text-[12.5px] whitespace-nowrap transition-all sm:flex-none",
+                        isActive
+                          ? "border border-[#EAECF0] bg-[#FFFFFF] font-medium text-[#101828] shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
+                          : "border border-transparent bg-transparent text-[#667085] hover:text-[#101828]",
+                      ].join(" ")}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {executions.length === 0 ? (
-            <div className="mt-5 rounded-[14px] border border-dashed border-[#EAECF0] py-10 text-center text-[13.5px] text-[#667085]">
-              {historyFilter === "all"
-                ? "No split executions recorded yet. Confirm a salary deposit or trigger Run Now when eligible funds are available."
-                : `No split executions with status "${historyFilter.replace(/_/g, " ")}".`}
-            </div>
-          ) : (
-            <>
-              {/* Desktop / Tablet History Table (10.1 columns) */}
-              <div className="mt-4 hidden overflow-x-auto md:block">
-                <table className="w-full border-collapse text-left text-[13px]">
-                  <thead>
-                    <tr className="border-y border-[#EAECF0] bg-[#F9FAFB] text-[12px] font-medium text-[#667085]">
-                      <th className="py-2.5 pl-3 pr-4">Date</th>
-                      <th className="py-2.5 pr-4">Execution / Trigger</th>
-                      <th className="py-2.5 pr-4 text-right">Salary Amount</th>
-                      <th className="py-2.5 pr-4 text-right">To Wallets</th>
-                      <th className="py-2.5 pr-4 text-right">To Beneficiaries</th>
-                      <th className="py-2.5 pr-4 text-right">Remaining</th>
-                      <th className="py-2.5 pr-4">Status</th>
-                      <th className="py-2.5 pr-3 text-right" />
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#F2F4F7]">
-                    {executions.map((ex) => (
-                      <tr
-                        key={ex.id}
-                        onClick={() => navigate(`/split-executions/${ex.id}`)}
-                        className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
-                      >
-                        <td className="py-3.5 pl-3 pr-4 whitespace-nowrap text-[#475467]">
-                          {formatDateTime(ex.started_at)}
-                        </td>
-                        <td className="py-3.5 pr-4">
-                          <span className="font-mono text-[12.5px] font-semibold text-[#101828]">
-                            {ex.execution_ref}
-                          </span>
-                          <span className="ml-2 rounded-full bg-[#E0F2FE] px-2 py-0.5 text-[11px] font-medium capitalize text-[#0369A1]">
-                            {ex.trigger_type}
-                          </span>
-                        </td>
-                        <td className="py-3.5 pr-4 text-right font-medium whitespace-nowrap text-[#101828] tabular-nums">
-                          {ex.formatted_salary_amount}
-                        </td>
-                        <td className="py-3.5 pr-4 text-right font-semibold whitespace-nowrap text-[#067647] tabular-nums">
-                          {ex.formatted_total_wallet_allocated}
-                        </td>
-                        <td className="py-3.5 pr-4 text-right font-semibold whitespace-nowrap text-[#249AF3] tabular-nums">
-                          {ex.formatted_total_beneficiary_allocated}
-                        </td>
-                        <td className="py-3.5 pr-4 text-right font-medium whitespace-nowrap text-[#344054] tabular-nums">
-                          {ex.formatted_remaining_salary}
-                        </td>
-                        <td className="py-3.5 pr-4 whitespace-nowrap">
-                          <ExecutionStatusBadge status={ex.status} />
-                        </td>
-                        <td className="py-3.5 pr-3 text-right font-semibold whitespace-nowrap text-[#249AF3]">
-                          Breakdown →
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              {/* Mobile Compact History List (< md) */}
-              <div className="mt-4 space-y-2.5 md:hidden">
-                {executions.map((ex) => (
-                  <button
-                    key={ex.id}
-                    type="button"
-                    onClick={() => navigate(`/split-executions/${ex.id}`)}
-                    className="w-full cursor-pointer rounded-[14px] border border-[#EAECF0] bg-[#F8FAFC] p-4 text-left"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <span className="font-mono text-[12.5px] font-semibold text-[#101828]">
-                          {ex.execution_ref}
-                        </span>
-                        <p className="mt-0.5 mb-0 text-[12px] capitalize text-[#667085]">
-                          {ex.trigger_type} • {formatDateTime(ex.started_at)}
-                        </p>
-                      </div>
-                      <ExecutionStatusBadge status={ex.status} />
-                    </div>
-                    <div className="mt-3 grid grid-cols-2 gap-2 border-t border-[#EAECF0] pt-2.5 text-[12px] text-[#475467]">
-                      <span>Salary: {ex.formatted_salary_amount}</span>
-                      <span className="text-right">Wallets: {ex.formatted_total_wallet_allocated}</span>
-                      <span>Beneficiaries: {ex.formatted_total_beneficiary_allocated}</span>
-                      <span className="text-right font-medium text-[#101828]">
-                        Left: {ex.formatted_remaining_salary}
-                      </span>
-                    </div>
-                  </button>
+          {/* Inset Table / Mobile Cards */}
+          <div className="px-4 sm:px-6">
+            {loading ? (
+              <div className="space-y-2.5 rounded-[12px] border border-[#EAECF0] p-4">
+                {Array.from({ length: 3 }).map((_, idx) => (
+                  <div
+                    key={idx}
+                    className="h-[46px] animate-pulse rounded-[8px] bg-[#F2F4F7]"
+                  />
                 ))}
               </div>
-            </>
-          )}
+            ) : pagedRules.length === 0 ? (
+              <div className="rounded-[12px] border border-[#EAECF0] px-6 py-12 text-center">
+                <p className="m-0 text-[15px] font-medium text-[#101828]">
+                  {debouncedSearch.trim() || filter !== "all"
+                    ? "No salary rules match your filters"
+                    : "No salary rules configured yet"}
+                </p>
+                <p className="mx-auto mt-1 mb-0 max-w-[420px] text-[13px] text-[#667085]">
+                  {debouncedSearch.trim() || filter !== "all"
+                    ? "Try clearing your search or switching back to All."
+                    : "Add your first split rule to allocate confirmed salary across your wallets and beneficiaries."}
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2.5">
+                  {(debouncedSearch.trim() || filter !== "all") && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery("");
+                        setDebouncedSearch("");
+                        setFilter("all");
+                        setCurrentPage(1);
+                      }}
+                      className="inline-flex h-[36px] cursor-pointer items-center rounded-[8px] border border-[#D0D5DD] bg-[#FFFFFF] px-4 text-[12.5px] font-medium text-[#344054] hover:bg-[#F9FAFB]"
+                    >
+                      Reset View
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setCreateModalOpen(true)}
+                    className="inline-flex h-[36px] cursor-pointer items-center rounded-[8px] border-0 bg-[#249AF3] px-4 text-[12.5px] font-medium text-[#FFFFFF] hover:bg-[#198CE6]"
+                  >
+                    + Add New Rule
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                {/* Desktop & Tablet Inset Table */}
+                <div className="hidden overflow-x-auto rounded-[12px] border border-[#EAECF0] md:block">
+                  <table className="w-full min-w-[780px] border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-[#EAECF0] bg-[#FAFAFB] text-[12px] font-medium text-[#667085]">
+                        <th className="w-11 py-3 pl-4 pr-2">
+                          <input
+                            type="checkbox"
+                            aria-label="Select all rules on this page"
+                            checked={allSelected}
+                            onChange={toggleSelectAll}
+                            className="h-4 w-4 cursor-pointer rounded-[4px] border border-[#D0D5DD] accent-[#249AF3] align-middle"
+                          />
+                        </th>
+                        <th className="py-3 pr-4">Rule Name</th>
+                        <th className="py-3 pr-4">Destination</th>
+                        <th className="py-3 pr-4">Method</th>
+                        <th className="py-3 pr-4">Date Created</th>
+                        <th className="py-3 pr-4">Allocated This Month</th>
+                        <th className="py-3 pr-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#F2F4F7] bg-[#FFFFFF] text-[13px]">
+                      {pagedRules.map((rule) => {
+                        const busy = busyRuleId === rule.id;
+                        const isChecked = selectedIds.has(rule.id);
+
+                        return (
+                          <tr
+                            key={rule.id}
+                            onClick={() => navigate(`/split-rules/${rule.id}`)}
+                            className="cursor-pointer transition-colors hover:bg-[#F9FAFB]"
+                          >
+                            <td
+                              className="py-3.5 pl-4 pr-2"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <input
+                                type="checkbox"
+                                aria-label={`Select rule ${rule.name}`}
+                                checked={isChecked}
+                                onChange={() => toggleRowSelection(rule.id)}
+                                className="h-4 w-4 cursor-pointer rounded-[4px] border border-[#D0D5DD] accent-[#249AF3] align-middle"
+                              />
+                            </td>
+
+                            <td className="py-3.5 pr-4 font-normal text-[#101828]">
+                              <div className="flex items-center gap-2">
+                                <span className="truncate max-w-[210px]">
+                                  {rule.name}
+                                </span>
+                                {rule.status === "paused" && (
+                                  <span className="inline-flex rounded-full bg-[#FFFAEB] px-2 py-0.5 text-[10.5px] font-medium text-[#B54708]">
+                                    Paused
+                                  </span>
+                                )}
+                                {rule.status === "draft" && (
+                                  <span className="inline-flex rounded-full bg-[#F2F4F7] px-2 py-0.5 text-[10.5px] font-medium text-[#475467]">
+                                    Draft
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 pr-4 text-[#344054]">
+                              <span className="block truncate max-w-[240px]">
+                                {formatDestinationDisplay(rule)}
+                              </span>
+                            </td>
+
+                            <td className="py-3.5 pr-4 whitespace-nowrap text-[#101828] tabular-nums">
+                              {formatRuleMethodDisplay(rule)}
+                            </td>
+
+                            <td className="py-3.5 pr-4 whitespace-nowrap text-[#344054]">
+                              {formatRuleDateTime(rule.created_at)}
+                            </td>
+
+                            <td className="py-3.5 pr-4 font-semibold whitespace-nowrap text-[#101828] tabular-nums">
+                              {formatWholeOrKoboNaira(
+                                rule.allocated_this_month_kobo ?? 0,
+                                rule.formatted_allocated_this_month
+                              )}
+                            </td>
+
+                            <td
+                              className="py-3.5 pr-4 text-right whitespace-nowrap"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <div className="inline-flex items-center justify-end gap-2">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  title={
+                                    rule.status === "active"
+                                      ? "Pause rule"
+                                      : rule.status === "paused"
+                                        ? "Resume rule"
+                                        : "Activate rule"
+                                  }
+                                  aria-label={
+                                    rule.status === "active"
+                                      ? `Pause ${rule.name}`
+                                      : rule.status === "paused"
+                                        ? `Resume ${rule.name}`
+                                        : `Activate ${rule.name}`
+                                  }
+                                  onClick={() => void handleToggleStatus(rule)}
+                                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent text-[#344054] transition-colors hover:bg-[#F2F4F7] hover:text-[#101828] disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                  {rule.status === "active" ? (
+                                    <svg
+                                      width="15"
+                                      height="15"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      aria-hidden="true"
+                                    >
+                                      <rect x="6" y="4" width="4" height="16" rx="1" />
+                                      <rect x="14" y="4" width="4" height="16" rx="1" />
+                                    </svg>
+                                  ) : (
+                                    <svg
+                                      width="15"
+                                      height="15"
+                                      viewBox="0 0 24 24"
+                                      fill="none"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                      aria-hidden="true"
+                                    >
+                                      <polygon points="6 4 20 12 6 20 6 4" />
+                                    </svg>
+                                  )}
+                                </button>
+
+                                <button
+                                  type="button"
+                                  title="Edit rule"
+                                  aria-label={`Edit ${rule.name}`}
+                                  onClick={() =>
+                                    navigate(`/split-rules/${rule.id}/edit`)
+                                  }
+                                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent text-[#344054] transition-colors hover:bg-[#F2F4F7] hover:text-[#101828]"
+                                >
+                                  <svg
+                                    width="15"
+                                    height="15"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.9"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                  >
+                                    <path d="M12 20h9" />
+                                    <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                                  </svg>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  title="Delete rule"
+                                  aria-label={`Delete ${rule.name}`}
+                                  onClick={() => setDeleteTarget(rule)}
+                                  className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[7px] border-0 bg-transparent text-[#F04438] transition-colors hover:bg-[#FEF3F2]"
+                                >
+                                  <svg
+                                    width="15"
+                                    height="15"
+                                    viewBox="0 0 24 24"
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="1.9"
+                                    strokeLinecap="round"
+                                    strokeLinejoin="round"
+                                    aria-hidden="true"
+                                  >
+                                    <polyline points="3 6 5 6 21 6" />
+                                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                  </svg>
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Responsive Cards (< md) */}
+                <div className="space-y-2.5 md:hidden">
+                  {pagedRules.map((rule) => {
+                    const busy = busyRuleId === rule.id;
+                    return (
+                      <article
+                        key={rule.id}
+                        className="rounded-[12px] border border-[#EAECF0] bg-[#FFFFFF] p-3.5 transition-colors hover:border-[#D0D5DD]"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <Link
+                            to={`/split-rules/${rule.id}`}
+                            className="min-w-0 flex-1 no-underline"
+                          >
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="m-0 truncate text-[14px] font-semibold text-[#101828]">
+                                {rule.name}
+                              </p>
+                              {rule.status !== "active" && (
+                                <span
+                                  className={[
+                                    "inline-flex rounded-full px-2 py-0.5 text-[10.5px] font-medium capitalize",
+                                    rule.status === "paused"
+                                      ? "bg-[#FFFAEB] text-[#B54708]"
+                                      : "bg-[#F2F4F7] text-[#475467]",
+                                  ].join(" ")}
+                                >
+                                  {rule.status}
+                                </span>
+                              )}
+                            </div>
+                            <p className="m-0 mt-0.5 truncate text-[12.5px] text-[#667085]">
+                              {formatDestinationDisplay(rule)}
+                            </p>
+                          </Link>
+
+                          <div className="shrink-0 text-right">
+                            <p className="m-0 text-[13.5px] font-semibold text-[#101828] tabular-nums">
+                              {formatRuleMethodDisplay(rule)}
+                            </p>
+                            <p className="m-0 mt-0.5 text-[11.5px] text-[#667085] tabular-nums">
+                              This mo:{" "}
+                              {formatWholeOrKoboNaira(
+                                rule.allocated_this_month_kobo ?? 0,
+                                rule.formatted_allocated_this_month
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#F2F4F7] pt-2.5">
+                          <span className="text-[11.5px] text-[#667085]">
+                            {formatRuleDateTime(rule.created_at)}
+                          </span>
+
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={
+                                rule.status === "active"
+                                  ? `Pause ${rule.name}`
+                                  : rule.status === "paused"
+                                    ? `Resume ${rule.name}`
+                                    : `Activate ${rule.name}`
+                              }
+                              onClick={() => void handleToggleStatus(rule)}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-50"
+                            >
+                              {rule.status === "active" ? (
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <rect x="6" y="4" width="4" height="16" rx="1" />
+                                  <rect x="14" y="4" width="4" height="16" rx="1" />
+                                </svg>
+                              ) : (
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                  <polygon points="6 4 20 12 6 20 6 4" />
+                                </svg>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Edit ${rule.name}`}
+                              onClick={() =>
+                                navigate(`/split-rules/${rule.id}/edit`)
+                              }
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] hover:bg-[#F9FAFB]"
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <path d="M12 20h9" />
+                                <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                              </svg>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-label={`Delete ${rule.name}`}
+                              onClick={() => setDeleteTarget(rule)}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[8px] border border-[#FEE4E2] bg-[#FEF3F2] text-[#F04438] hover:bg-[#FEE4E2]"
+                            >
+                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                <polyline points="3 6 5 6 21 6" />
+                                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                              </svg>
+                            </button>
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Card Footer */}
+          <div className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-5">
+            <p className="m-0 text-[12.5px] text-[#667085]">
+              Showing{" "}
+              <span className="font-medium text-[#475467]">
+                {pagedRules.length}
+              </span>{" "}
+              of{" "}
+              <span className="font-medium text-[#475467]">
+                {rules.length.toLocaleString()}
+              </span>{" "}
+              activity entries
+            </p>
+
+            {totalPages > 1 && (
+              <nav
+                aria-label="Split rules pagination"
+                className="flex flex-wrap items-center gap-1"
+              >
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={safePage <= 1}
+                  onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-transparent bg-transparent text-[#667085] transition hover:bg-[#F2F4F7] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6" />
+                  </svg>
+                </button>
+
+                {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
+                  <button
+                    key={page}
+                    type="button"
+                    onClick={() => setCurrentPage(page)}
+                    aria-current={page === safePage ? "page" : undefined}
+                    className={[
+                      "inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[12.5px] transition",
+                      page === safePage
+                        ? "bg-[#0A0D14] font-semibold text-[#FFFFFF]"
+                        : "bg-transparent font-medium text-[#475467] hover:bg-[#F2F4F7]",
+                    ].join(" ")}
+                  >
+                    {page}
+                  </button>
+                ))}
+
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={safePage >= totalPages}
+                  onClick={() =>
+                    setCurrentPage(Math.min(totalPages, safePage + 1))
+                  }
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#EAECF0] bg-[#FFFFFF] text-[#344054] transition hover:bg-[#F9FAFB] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6" />
+                  </svg>
+                </button>
+              </nav>
+            )}
+          </div>
         </section>
       </main>
 
-      <RunNowModal
-        open={runNowOpen}
-        onClose={() => setRunNowOpen(false)}
-        onCompleted={(execution) => {
-          setNotice(
-            `Manual Run Now completed (${execution.execution_ref} — ${execution.status.replace(/_/g, " ")}).`
-          );
-          void loadData();
-        }}
+      {/* Create Split Rule Modal */}
+      <CreateSplitRuleModal
+        open={createModalOpen}
+        token={token}
+        kycApproved={Boolean(data?.kyc_approved)}
+        initialDestinationType={initialDestType}
+        initialDestinationId={initialDestId}
+        onClose={handleCloseCreateModal}
+        onCreated={handleRuleCreated}
       />
+
+      {/* Delete Rule Confirmation Modal */}
+      <DestinationModalShell
+        open={deleteTarget !== null}
+        title="Delete Split Rule"
+        closeLabel="Close delete split rule modal"
+        busy={deleting}
+        onClose={() => setDeleteTarget(null)}
+      >
+        <div className="space-y-4 text-center">
+          <p className="m-0 text-[14px] leading-relaxed text-[#475467]">
+            Are you sure you want to delete{" "}
+            <strong className="font-semibold text-[#101828]">
+              {deleteTarget?.name}
+            </strong>
+            ? Future salary deposits will no longer allocate to{" "}
+            <strong className="font-semibold text-[#101828]">
+              {deleteTarget?.destination.name}
+            </strong>
+            , while your past execution audit history remains preserved.
+          </p>
+
+          <div className="mt-5 grid grid-cols-1 gap-3 border-t border-[#F2F4F7] pt-5 sm:grid-cols-2">
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => setDeleteTarget(null)}
+              className="inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] border border-[#EAECF0] bg-[#FFFFFF] px-4 text-[14px] font-medium text-[#344054] hover:bg-[#F9FAFB] disabled:opacity-60"
+            >
+              Cancel
+            </button>
+
+            <button
+              type="button"
+              disabled={deleting}
+              onClick={() => void handleConfirmDelete()}
+              className="inline-flex h-[44px] w-full cursor-pointer items-center justify-center rounded-[12px] border-0 bg-[#F04438] px-4 text-[14px] font-medium text-[#FFFFFF] hover:bg-[#D92D20] disabled:opacity-60"
+            >
+              {deleting ? "Deleting..." : "Delete Rule"}
+            </button>
+          </div>
+        </div>
+      </DestinationModalShell>
     </div>
   );
 }

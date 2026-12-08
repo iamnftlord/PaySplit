@@ -90,8 +90,8 @@ export function TransactionDetailPage() {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F6F8] text-[#14233C]">
-      <AppTopNav />
+    <div className="min-h-screen bg-[#F7F8FA] text-[#101828]">
+      <AppTopNav activeTab="Transactions" />
 
       <main className="mx-auto max-w-[1040px] px-4 py-6 sm:px-8 sm:py-8">
         <div className="flex flex-wrap items-center justify-between gap-3">

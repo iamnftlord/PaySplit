@@ -25,6 +25,7 @@ from app.services.ledger import format_kobo_as_ngn, get_account_balance
 from app.services.notifications import mask_account_number, notify_security_event
 from app.services.profile import build_onboarding_status
 from app.services.salary import describe_expected_salary_schedule, get_salary_account_by_user
+from app.services.wallets import list_wallets
 
 CLOSURE_POLICY_NOTES: list[str] = [
     "All Wallet balances and your Salary Account balance must be ₦0.00 before closing your account.",
@@ -127,6 +128,7 @@ def get_account_settings_overview(
     expected_salary = ExpectedSalaryScheduleResponse(
         **describe_expected_salary_schedule(db, user)
     )
+    wallets_resp = list_wallets(db, user=user)
     can_close, close_blocked = _evaluate_closure_eligibility(db, user=user)
 
     return AccountSettingsOverviewResponse(
@@ -140,6 +142,11 @@ def get_account_settings_overview(
             phone_number=user.phone_number,
             profile_completed=user.profile_completed,
             expected_salary_day=user.expected_salary_day,
+            employer_name=user.employer_name,
+            monthly_salary_baseline_kobo=user.monthly_salary_baseline_kobo,
+            salary_currency=user.salary_currency or "NGN",
+            profile_photo_data_url=user.profile_photo_data_url,
+            password_updated_at=user.password_updated_at,
             is_active=user.is_active,
             created_at=user.created_at,
         ),
@@ -154,6 +161,7 @@ def get_account_settings_overview(
         if salary_account
         else None,
         expected_salary=expected_salary,
+        wallets=wallets_resp.wallets,
         can_close_account=can_close,
         close_account_blocked_reason=close_blocked,
         closure_policy_notes=list(CLOSURE_POLICY_NOTES),
@@ -164,12 +172,20 @@ def update_account_profile(
     db: Session,
     *,
     user: User,
-    first_name: str,
-    last_name: str,
+    first_name: str | None,
+    last_name: str | None,
     country: str | None,
     phone_number: str | None,
     expected_salary_day: int | None,
     expected_salary_day_provided: bool,
+    employer_name: str | None = None,
+    employer_name_provided: bool = False,
+    monthly_salary_baseline_kobo: int | None = None,
+    monthly_salary_baseline_provided: bool = False,
+    salary_currency: str | None = None,
+    salary_currency_provided: bool = False,
+    profile_photo_data_url: str | None = None,
+    profile_photo_provided: bool = False,
     current_password: str | None,
     settings: Settings,
     email_sender: EmailSender | None = None,
@@ -206,8 +222,16 @@ def update_account_profile(
                 "Current password is required to change your verified country or phone number."
             )
 
-    user.first_name = first_name.strip()[:100]
-    user.last_name = last_name.strip()[:100]
+    if first_name is not None:
+        cleaned_first = first_name.strip()[:100]
+        if not cleaned_first:
+            raise SettingsValidationError("First name cannot be empty.")
+        user.first_name = cleaned_first
+    if last_name is not None:
+        cleaned_last = last_name.strip()[:100]
+        if not cleaned_last:
+            raise SettingsValidationError("Last name cannot be empty.")
+        user.last_name = cleaned_last
     if country is not None or phone_number is not None:
         user.country = normalized_country
         user.phone_number = normalized_phone
@@ -218,6 +242,20 @@ def update_account_profile(
         if expected_salary_day is not None and not (1 <= expected_salary_day <= 31):
             raise SettingsValidationError("Expected salary day must be between 1 and 31.")
         user.expected_salary_day = expected_salary_day
+
+    if employer_name_provided:
+        user.employer_name = employer_name.strip()[:120] if employer_name and employer_name.strip() else None
+
+    if monthly_salary_baseline_provided:
+        if monthly_salary_baseline_kobo is not None and monthly_salary_baseline_kobo < 0:
+            raise SettingsValidationError("Monthly salary amount cannot be negative.")
+        user.monthly_salary_baseline_kobo = monthly_salary_baseline_kobo
+
+    if salary_currency_provided and salary_currency:
+        user.salary_currency = salary_currency.strip().upper()
+
+    if profile_photo_provided:
+        user.profile_photo_data_url = profile_photo_data_url
 
     db.add(user)
 
@@ -262,6 +300,7 @@ def change_user_password(
         raise SettingsValidationError(" ".join(policy_errors))
 
     user.password_hash = hash_password(new_password)
+    user.password_updated_at = datetime.now(UTC)
     db.add(user)
 
     notify_security_event(

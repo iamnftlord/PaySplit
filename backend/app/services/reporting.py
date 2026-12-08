@@ -211,6 +211,7 @@ def _enrich_transaction(
     source_label = "PaySplit Account"
     destination_label = "PaySplit Account"
     category_or_dest = tx_label
+    category_label = tx_label
 
     if tx_type == "salary_receipt":
         sender = meta.get("sender_name")
@@ -223,24 +224,30 @@ def _enrich_transaction(
             source_label = "External Salary Deposit"
         destination_label = "Dedicated Salary Account"
         category_or_dest = "Salary"
+        category_label = "Salary"
     elif tx_type == "wallet_allocation":
         source_label = "Dedicated Salary Account"
+        wallet_obj = ctx.wallets_by_id.get(wallet_id) if wallet_id else None
         if linked_item is not None:
             destination_label = linked_item.destination_name_snapshot
-        elif wallet_id and wallet_id in ctx.wallets_by_id:
-            destination_label = ctx.wallets_by_id[wallet_id].name
+        elif wallet_obj is not None:
+            destination_label = wallet_obj.name
         else:
             destination_label = "Purpose Wallet"
         category_or_dest = "Wallet"
+        category_label = wallet_obj.category if wallet_obj and wallet_obj.category else "Savings"
     elif tx_type == "wallet_to_salary":
-        if wallet_id and wallet_id in ctx.wallets_by_id:
-            source_label = ctx.wallets_by_id[wallet_id].name
+        wallet_obj = ctx.wallets_by_id.get(wallet_id) if wallet_id else None
+        if wallet_obj is not None:
+            source_label = wallet_obj.name
         else:
             source_label = "Purpose Wallet"
         destination_label = "Dedicated Salary Account"
         category_or_dest = "Wallet Return"
+        category_label = wallet_obj.category if wallet_obj and wallet_obj.category else "Wallet"
     elif tx_type == "beneficiary_transfer":
         source_label = "Dedicated Salary Account"
+        ben_obj = ctx.beneficiaries_by_id.get(beneficiary_id) if beneficiary_id else None
         if linked_item is not None:
             detail = linked_item.destination_detail_snapshot
             destination_label = (
@@ -248,17 +255,18 @@ def _enrich_transaction(
                 if detail
                 else linked_item.destination_name_snapshot
             )
-        elif beneficiary_id and beneficiary_id in ctx.beneficiaries_by_id:
-            ben = ctx.beneficiaries_by_id[beneficiary_id]
-            masked, _ = mask_account_number(ben.account_number)
-            destination_label = f"{ben.name} ({ben.bank_name} • {masked})"
+        elif ben_obj is not None:
+            masked, _ = mask_account_number(ben_obj.account_number)
+            destination_label = f"{ben_obj.name} ({ben_obj.bank_name} • {masked})"
         else:
             destination_label = "External Beneficiary"
         category_or_dest = "Beneficiary"
+        category_label = ben_obj.category if ben_obj and ben_obj.category else "Beneficiary"
     elif tx_type == "reversal":
         source_label = "Clearing / Offset"
         destination_label = "Dedicated Salary Account"
         category_or_dest = "Reversal"
+        category_label = "Reversal"
     else:
         credit_accts = [
             e.account.name for e in tx.entries if e.direction == "credit" and e.account
@@ -279,6 +287,7 @@ def _enrich_transaction(
         transaction_type=tx_type,
         transaction_type_label=tx_label,
         category_or_destination=category_or_dest,
+        category_label=category_label,
         status=tx.status,
         amount_kobo=tx.amount_kobo,
         formatted_amount=format_kobo_as_ngn(tx.amount_kobo),
@@ -325,6 +334,8 @@ def list_transactions(
     *,
     user: User,
     transaction_type: str | None = None,
+    destination_group: Literal["all", "wallet", "beneficiary"] | None = None,
+    flow: Literal["all", "money_in", "money_out"] | None = None,
     status_filter: str | None = None,
     wallet_id: uuid.UUID | None = None,
     beneficiary_id: uuid.UUID | None = None,
@@ -376,6 +387,21 @@ def list_transactions(
     for item in enriched:
         if norm_type and item.transaction_type != norm_type:
             continue
+        if destination_group == "wallet" and item.transaction_type not in {
+            "wallet_allocation",
+            "wallet_to_salary",
+        }:
+            continue
+        if destination_group == "beneficiary" and item.transaction_type != "beneficiary_transfer":
+            continue
+        if flow == "money_in" and not (
+            item.is_inflow_to_customer or item.transaction_type == "wallet_to_salary"
+        ):
+            continue
+        if flow == "money_out" and (
+            item.is_inflow_to_customer or item.transaction_type == "wallet_to_salary"
+        ):
+            continue
         if norm_status and item.status != norm_status:
             continue
         if wallet_id and item.wallet_id != wallet_id:
@@ -397,6 +423,7 @@ def list_transactions(
                         item.source_label,
                         item.destination_label,
                         item.transaction_type_label,
+                        item.category_label,
                     ],
                 )
             ).lower()

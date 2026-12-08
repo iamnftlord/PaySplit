@@ -118,7 +118,7 @@ def test_profile_settings_reauth_password_rotation_and_closure_policy(
     assert ov["kyc"]["status"] == "approved"
     assert ov["can_close_account"] is True
 
-    # Non-sensitive name + pay day update succeeds without password
+    # Non-sensitive name + pay day + salary source + photo update succeeds without password
     up1 = client.put(
         "/settings/profile",
         headers=headers,
@@ -126,11 +126,27 @@ def test_profile_settings_reauth_password_rotation_and_closure_policy(
             "first_name": "Amaka-Grace",
             "last_name": "Okafor",
             "expected_salary_day": 25,
+            "employer_name": "Talent Nation",
+            "monthly_salary_baseline_kobo": 850_000_00,
+            "salary_currency": "ngn",
+            "profile_photo_data_url": "data:image/png;base64,iVBORw0KGgo=",
         },
     )
     assert up1.status_code == 200
     assert up1.json()["user"]["first_name"] == "Amaka-Grace"
     assert up1.json()["user"]["expected_salary_day"] == 25
+    assert up1.json()["user"]["employer_name"] == "Talent Nation"
+    assert up1.json()["user"]["monthly_salary_baseline_kobo"] == 850_000_00
+    assert up1.json()["user"]["salary_currency"] == "NGN"
+    assert up1.json()["user"]["profile_photo_data_url"] == "data:image/png;base64,iVBORw0KGgo="
+
+    # Invalid photo URL scheme is rejected (422)
+    bad_photo = client.put(
+        "/settings/profile",
+        headers=headers,
+        json={"profile_photo_data_url": "https://example.com/evil.svg"},
+    )
+    assert bad_photo.status_code == 422
 
     # Changing phone number WITHOUT current_password is blocked (403)
     no_pw_phone = client.put(
@@ -186,6 +202,8 @@ def test_profile_settings_reauth_password_rotation_and_closure_policy(
     )
     assert ok_pw.status_code == 200
     assert fake_email_sender.sent[-1].template_key == "security_notice"
+    ov_after_pw = client.get("/settings/account", headers=headers).json()
+    assert ov_after_pw["user"]["password_updated_at"] is not None
 
     # Login with new password works
     login_new = client.post(

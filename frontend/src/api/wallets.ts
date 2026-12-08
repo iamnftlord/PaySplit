@@ -10,6 +10,8 @@ export type WalletCategory =
   | "Investment"
   | "Other";
 
+export type WalletAccentColor = "green" | "coral" | "violet" | "blue";
+
 export const WALLET_CATEGORIES: readonly WalletCategory[] = [
   "Savings",
   "Emergency",
@@ -52,6 +54,7 @@ export interface WalletRead {
   ledger_account_id: string;
   name: string;
   category: WalletCategory;
+  accent_color?: WalletAccentColor | null;
   description: string | null;
   currency: string;
   target_amount_kobo: number | null;
@@ -159,6 +162,7 @@ export interface WalletDeleteResponse {
 export interface WalletCreatePayload {
   name: string;
   category: WalletCategory;
+  accent_color?: WalletAccentColor | null;
   target_amount_kobo: number | null;
   description: string | null;
 }
@@ -166,6 +170,7 @@ export interface WalletCreatePayload {
 export interface WalletUpdatePayload {
   name?: string;
   category?: WalletCategory;
+  accent_color?: WalletAccentColor | null;
   target_amount_kobo?: number | null;
   description?: string | null;
 }

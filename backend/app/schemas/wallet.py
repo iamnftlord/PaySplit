@@ -8,7 +8,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.models.wallet import VALID_WALLET_CATEGORIES, WALLET_CATEGORY_LOOKUP, WalletCategory
+from app.models.wallet import (
+    VALID_WALLET_ACCENT_COLORS,
+    VALID_WALLET_CATEGORIES,
+    WALLET_ACCENT_COLOR_LOOKUP,
+    WALLET_CATEGORY_LOOKUP,
+    WalletAccentColor,
+    WalletCategory,
+)
 
 
 def _validate_wallet_name(value: Any) -> str:
@@ -55,11 +62,27 @@ def _validate_optional_description(value: Any) -> str | None:
     return cleaned
 
 
+def _validate_optional_accent_color(value: Any) -> WalletAccentColor | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("Accent color must be a string.")
+    cleaned = value.strip().lower()
+    if not cleaned:
+        return None
+    normalized = WALLET_ACCENT_COLOR_LOOKUP.get(cleaned)
+    if normalized is None:
+        supported = ", ".join(VALID_WALLET_ACCENT_COLORS)
+        raise ValueError(f"Unsupported accent color. Choose one of: {supported}.")
+    return normalized  # type: ignore[return-value]
+
+
 class WalletCreateRequest(BaseModel):
     """Payload for creating a dedicated internal PaySplit Wallet."""
 
     name: str = Field(min_length=1, max_length=100)
     category: WalletCategory
+    accent_color: WalletAccentColor | None = None
     target_amount_kobo: int | None = None
     description: str | None = Field(default=None, max_length=500)
 
@@ -72,6 +95,11 @@ class WalletCreateRequest(BaseModel):
     @classmethod
     def check_category(cls, value: Any) -> WalletCategory:
         return _validate_wallet_category(value)
+
+    @field_validator("accent_color", mode="before")
+    @classmethod
+    def check_accent_color(cls, value: Any) -> WalletAccentColor | None:
+        return _validate_optional_accent_color(value)
 
     @field_validator("target_amount_kobo", mode="before")
     @classmethod
@@ -89,6 +117,7 @@ class WalletUpdateRequest(BaseModel):
 
     name: str | None = None
     category: WalletCategory | None = None
+    accent_color: WalletAccentColor | None = None
     target_amount_kobo: int | None = None
     description: str | None = None
 
@@ -105,6 +134,11 @@ class WalletUpdateRequest(BaseModel):
         if value is None:
             raise ValueError("Wallet category cannot be null.")
         return _validate_wallet_category(value)
+
+    @field_validator("accent_color", mode="before")
+    @classmethod
+    def check_accent_color(cls, value: Any) -> WalletAccentColor | None:
+        return _validate_optional_accent_color(value)
 
     @field_validator("target_amount_kobo", mode="before")
     @classmethod
@@ -154,6 +188,7 @@ class WalletRead(BaseModel):
     ledger_account_id: uuid.UUID
     name: str
     category: WalletCategory
+    accent_color: WalletAccentColor | None = None
     description: str | None = None
     currency: str
     target_amount_kobo: int | None = None

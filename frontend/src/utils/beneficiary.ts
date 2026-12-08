@@ -10,6 +10,11 @@ export const BENEFICIARY_CATEGORY_STYLE: Record<
   BeneficiaryCategory,
   BeneficiaryCategoryVisual
 > = {
+  Emergency: {
+    badgeBg: "bg-[#F94D2F]",
+    pillClass: "bg-[#FEF2F2] text-[#B42318]",
+    glyph: "!",
+  },
   Family: {
     badgeBg: "bg-[#249AF3]",
     pillClass: "bg-[#E0F2FE] text-[#0369A1]",

@@ -182,6 +182,10 @@ def test_beneficiary_categories_and_revalidation_on_edit(
     assert filtered.json()["beneficiary_count"] == 1
     target_id = filtered.json()["beneficiaries"][0]["id"]
 
+    emergency_filtered = client.get("/beneficiaries?category=Emergency", headers=headers)
+    assert emergency_filtered.status_code == 200
+    assert emergency_filtered.json()["beneficiary_count"] == 1
+
     # Editing metadata alone does not require re-entering bank/account
     meta_edit = client.put(
         f"/beneficiaries/{target_id}",

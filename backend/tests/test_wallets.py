@@ -360,3 +360,42 @@ def test_wallet_ownership_and_delete_blocking_preserve_ledger_history(
     )
     assert preserved_tx_count == 2
     assert verify_ledger_integrity(db_session).balanced is True
+
+
+def test_wallet_accent_color_create_update_and_validation(
+    client: TestClient,
+    fake_email_sender: FakeEmailSender,
+) -> None:
+    headers = _register_and_verify_user(
+        client, fake_email_sender, email="accent-wallet@example.com", verify=True
+    )
+
+    bad = client.post(
+        "/wallets",
+        headers=headers,
+        json={"name": "Bad Accent", "category": "Emergency", "accent_color": "neon"},
+    )
+    assert bad.status_code == 422
+
+    created = client.post(
+        "/wallets",
+        headers=headers,
+        json={
+            "name": "Children school fees",
+            "category": "Emergency",
+            "accent_color": "Green",
+            "target_amount_kobo": 1_500_000_00,
+        },
+    )
+    assert created.status_code == 201
+    wallet = created.json()["wallet"]
+    assert wallet["accent_color"] == "green"
+    assert wallet["target_amount_kobo"] == 1_500_000_00
+
+    updated = client.put(
+        f"/wallets/{wallet['id']}",
+        headers=headers,
+        json={"accent_color": "violet"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["wallet"]["accent_color"] == "violet"

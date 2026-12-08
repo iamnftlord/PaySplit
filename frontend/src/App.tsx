@@ -11,9 +11,8 @@ import { AdminTransactionsPage } from "./pages/admin/AdminTransactionsPage";
 import { AdminUserDetailPage } from "./pages/admin/AdminUserDetailPage";
 import { AdminUsersPage } from "./pages/admin/AdminUsersPage";
 import { DashboardPage } from "./pages/DashboardPage";
-import { BeneficiariesPage } from "./pages/BeneficiariesPage";
-import { BeneficiaryCreatePage } from "./pages/BeneficiaryCreatePage";
 import { BeneficiaryDetailPage } from "./pages/BeneficiaryDetailPage";
+import { DestinationsPage } from "./pages/DestinationsPage";
 import { KycApprovedPage } from "./pages/KycApprovedPage";
 import { KycPage } from "./pages/KycPage";
 import { LandingPage } from "./pages/LandingPage";
@@ -29,9 +28,7 @@ import { SplitRulesPage } from "./pages/SplitRulesPage";
 import { TransactionDetailPage } from "./pages/TransactionDetailPage";
 import { TransactionsPage } from "./pages/TransactionsPage";
 import { VerifyEmailPage } from "./pages/VerifyEmailPage";
-import { WalletCreatePage } from "./pages/WalletCreatePage";
 import { WalletDetailPage } from "./pages/WalletDetailPage";
-import { WalletsPage } from "./pages/WalletsPage";
 import { WelcomePage } from "./pages/WelcomePage";
 
 function RequireVerifiedAuth({ children }: { children: ReactNode }) {
@@ -217,10 +214,18 @@ export default function App() {
             }
           />
           <Route
+            path="/destinations"
+            element={
+              <RequireVerifiedAuth>
+                <DestinationsPage />
+              </RequireVerifiedAuth>
+            }
+          />
+          <Route
             path="/wallets"
             element={
               <RequireVerifiedAuth>
-                <WalletsPage />
+                <DestinationsPage />
               </RequireVerifiedAuth>
             }
           />
@@ -228,7 +233,7 @@ export default function App() {
             path="/wallets/new"
             element={
               <RequireVerifiedAuth>
-                <WalletCreatePage />
+                <DestinationsPage initialModal="create-wallet" />
               </RequireVerifiedAuth>
             }
           />
@@ -244,7 +249,7 @@ export default function App() {
             path="/beneficiaries"
             element={
               <RequireVerifiedAuth>
-                <BeneficiariesPage />
+                <DestinationsPage />
               </RequireVerifiedAuth>
             }
           />
@@ -252,7 +257,7 @@ export default function App() {
             path="/beneficiaries/new"
             element={
               <RequireVerifiedAuth>
-                <BeneficiaryCreatePage />
+                <DestinationsPage initialModal="add-beneficiary" />
               </RequireVerifiedAuth>
             }
           />
@@ -276,7 +281,7 @@ export default function App() {
             path="/split-rules/new"
             element={
               <RequireVerifiedAuth>
-                <SplitRuleFormPage />
+                <SplitRulesPage initialCreateOpen />
               </RequireVerifiedAuth>
             }
           />

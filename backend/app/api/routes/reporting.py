@@ -89,6 +89,10 @@ def get_dashboard_summary_route(
 )
 def list_transactions_route(
     transaction_type: str | None = Query(default=None, max_length=32),
+    destination_group: Literal["all", "wallet", "beneficiary"] | None = Query(
+        default=None
+    ),
+    flow: Literal["all", "money_in", "money_out"] | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status", max_length=24),
     wallet_id: uuid.UUID | None = Query(default=None),
     beneficiary_id: uuid.UUID | None = Query(default=None),
@@ -106,6 +110,8 @@ def list_transactions_route(
             db,
             user=current_user,
             transaction_type=transaction_type,
+            destination_group=destination_group,
+            flow=flow,
             status_filter=status_filter,
             wallet_id=wallet_id,
             beneficiary_id=beneficiary_id,

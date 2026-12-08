@@ -51,6 +51,7 @@ class TransactionSummaryRead(BaseModel):
     transaction_type: str
     transaction_type_label: str
     category_or_destination: str
+    category_label: str = ""
     status: str
     amount_kobo: int
     formatted_amount: str

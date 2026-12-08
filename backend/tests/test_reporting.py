@@ -254,6 +254,66 @@ def test_dashboard_summary_accounting_invariants_and_pending_exclusion(
     )
     assert txs.status_code == 200
     assert txs.json()["filtered_count"] == 1
+    assert txs.json()["transactions"][0]["category_label"] == "Family"
+
+    # Destination group filters (All | Wallet | Beneficiary)
+    wallet_group = client.get("/transactions?destination_group=wallet", headers=headers)
+    assert wallet_group.status_code == 200
+    assert wallet_group.json()["filtered_count"] == 2
+    assert {row["transaction_type"] for row in wallet_group.json()["transactions"]} == {
+        "wallet_allocation",
+        "wallet_to_salary",
+    }
+
+    ben_group = client.get("/transactions?destination_group=beneficiary", headers=headers)
+    assert ben_group.status_code == 200
+    assert ben_group.json()["filtered_count"] == 1
+    assert ben_group.json()["transactions"][0]["category_label"] == "Family"
+
+    # Flow filters (All | Money in | Money out) for Destinations activity tables
+    money_in = client.get("/transactions?flow=money_in", headers=headers)
+    assert money_in.status_code == 200
+    assert {row["transaction_type"] for row in money_in.json()["transactions"]} == {
+        "salary_receipt",
+        "wallet_to_salary",
+    }
+
+    wallet_money_out = client.get(
+        "/transactions?destination_group=wallet&flow=money_out", headers=headers
+    )
+    assert wallet_money_out.status_code == 200
+    assert wallet_money_out.json()["filtered_count"] == 1
+    assert wallet_money_out.json()["transactions"][0]["transaction_type"] == "wallet_allocation"
+
+    wallet_money_in = client.get(
+        "/transactions?destination_group=wallet&flow=money_in", headers=headers
+    )
+    assert wallet_money_in.status_code == 200
+    assert wallet_money_in.json()["filtered_count"] == 1
+    assert wallet_money_in.json()["transactions"][0]["transaction_type"] == "wallet_to_salary"
+
+    # Split rules monthly summary, per-rule monthly allocation, and search filter
+    rules_res = client.get("/split-rules", headers=headers)
+    assert rules_res.status_code == 200
+    rbody = rules_res.json()
+    assert rbody["summary"]["monthly_salary_baseline_kobo"] == 500_000_00
+    assert rbody["summary"]["total_allocated_kobo"] == 250_000_00
+    assert rbody["summary"]["spend_remainder_kobo"] == 250_000_00
+    assert rbody["summary"]["allocation_pct"] == 50.0
+    assert [s["allocated_kobo"] for s in rbody["summary"]["segments"]] == [
+        150_000_00,
+        100_000_00,
+    ]
+    assert [r["allocated_this_month_kobo"] for r in rbody["rules"]] == [
+        150_000_00,
+        100_000_00,
+    ]
+
+    rules_search = client.get("/split-rules?search=Mum", headers=headers)
+    assert rules_search.status_code == 200
+    assert len(rules_search.json()["rules"]) == 1
+    assert rules_search.json()["rules"][0]["name"] == "Mum 100k"
+    assert rules_search.json()["summary"]["total_allocated_kobo"] == 250_000_00
 
 
 class _PendingTransferProvider(MockProvider):

@@ -92,16 +92,25 @@ def update_profile_settings_route(
     email_sender: EmailSender = Depends(get_email_sender),
 ) -> AccountSettingsOverviewResponse:
     """Update profile info; require current password re-auth when changing phone or country."""
+    fields_set = set(payload.model_fields_set)
     try:
         return update_account_profile(
             db,
             user=current_user,
-            first_name=payload.first_name,
-            last_name=payload.last_name,
-            country=payload.country,
-            phone_number=payload.phone_number,
+            first_name=payload.first_name if "first_name" in fields_set else None,
+            last_name=payload.last_name if "last_name" in fields_set else None,
+            country=payload.country if "country" in fields_set else None,
+            phone_number=payload.phone_number if "phone_number" in fields_set else None,
             expected_salary_day=payload.expected_salary_day,
-            expected_salary_day_provided="expected_salary_day" in payload.model_fields_set,
+            expected_salary_day_provided="expected_salary_day" in fields_set,
+            employer_name=payload.employer_name,
+            employer_name_provided="employer_name" in fields_set,
+            monthly_salary_baseline_kobo=payload.monthly_salary_baseline_kobo,
+            monthly_salary_baseline_provided="monthly_salary_baseline_kobo" in fields_set,
+            salary_currency=payload.salary_currency,
+            salary_currency_provided="salary_currency" in fields_set,
+            profile_photo_data_url=payload.profile_photo_data_url,
+            profile_photo_provided="profile_photo_data_url" in fields_set,
             current_password=payload.current_password,
             settings=settings,
             email_sender=email_sender,

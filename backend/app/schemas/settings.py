@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from app.schemas.kyc import KycStatusResponse
 from app.schemas.profile import OnboardingStatusResponse
 from app.schemas.salary import ExpectedSalaryScheduleResponse, SalaryAccountRead
+from app.schemas.wallet import WalletRead
 
 
 class SettingsUserProfileRead(BaseModel):
@@ -25,6 +26,11 @@ class SettingsUserProfileRead(BaseModel):
     phone_number: str | None = None
     profile_completed: bool
     expected_salary_day: int | None = None
+    employer_name: str | None = None
+    monthly_salary_baseline_kobo: int | None = None
+    salary_currency: str = "NGN"
+    profile_photo_data_url: str | None = None
+    password_updated_at: datetime | None = None
     is_active: bool
     created_at: datetime
 
@@ -38,6 +44,7 @@ class AccountSettingsOverviewResponse(BaseModel):
     salary_account: SalaryAccountRead | None = None
     masked_salary_account_number: str | None = None
     expected_salary: ExpectedSalaryScheduleResponse
+    wallets: list[WalletRead] = []
     can_close_account: bool
     close_account_blocked_reason: str | None = None
     closure_policy_notes: list[str]
@@ -46,21 +53,80 @@ class AccountSettingsOverviewResponse(BaseModel):
 class ProfileUpdateSettingsRequest(BaseModel):
     """Update profile fields; changing sensitive contact info requires password re-auth."""
 
-    first_name: str = Field(min_length=1, max_length=100)
-    last_name: str = Field(min_length=1, max_length=100)
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
     country: str | None = Field(default=None, min_length=2, max_length=2)
     phone_number: str | None = Field(default=None, max_length=32)
     expected_salary_day: int | None = Field(default=None, ge=1, le=31)
+    employer_name: str | None = Field(default=None, max_length=120)
+    monthly_salary_baseline_kobo: int | None = None
+    salary_currency: str | None = Field(default=None, min_length=3, max_length=3)
+    profile_photo_data_url: str | None = Field(default=None, max_length=550_000)
     current_password: str | None = Field(default=None, max_length=128)
 
     @field_validator("first_name", "last_name", mode="before")
     @classmethod
-    def check_names(cls, value: Any) -> str:
+    def check_names(cls, value: Any) -> str | None:
+        if value is None:
+            return None
         if not isinstance(value, str):
             raise ValueError("Name must be a string.")
         cleaned = value.strip()
         if not cleaned:
             raise ValueError("Name cannot be empty.")
+        return cleaned
+
+    @field_validator("employer_name", mode="before")
+    @classmethod
+    def normalize_employer(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Employer must be a string.")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @field_validator("monthly_salary_baseline_kobo", mode="before")
+    @classmethod
+    def check_monthly_salary_baseline_kobo(cls, value: Any) -> int | None:
+        if value is None:
+            return None
+        if isinstance(value, bool) or type(value) is not int:
+            raise ValueError("Monthly salary amount must be a non-negative integer in kobo.")
+        if value < 0:
+            raise ValueError("Monthly salary amount cannot be negative.")
+        return value
+
+    @field_validator("salary_currency", mode="before")
+    @classmethod
+    def normalize_salary_currency(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Currency must be a string.")
+        cleaned = value.strip().upper()
+        if cleaned not in {"NGN", "USD", "GBP", "EUR", "GHS", "KES"}:
+            raise ValueError("Unsupported salary currency.")
+        return cleaned
+
+    @field_validator("profile_photo_data_url", mode="before")
+    @classmethod
+    def check_profile_photo(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("Profile photo must be a string.")
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        allowed_prefixes = (
+            "data:image/png;base64,",
+            "data:image/jpeg;base64,",
+            "data:image/jpg;base64,",
+            "data:image/webp;base64,",
+        )
+        if not cleaned.startswith(allowed_prefixes):
+            raise ValueError("Profile photo must be a valid PNG, JPEG, or WebP image.")
         return cleaned
 
     @field_validator("country", mode="before")

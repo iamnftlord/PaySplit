@@ -203,7 +203,7 @@ export function BeneficiaryDetailPage() {
     setError(null);
     try {
       const res = await deleteBeneficiary(token, beneficiaryId);
-      navigate("/beneficiaries", { state: { notice: res.message } });
+      navigate("/destinations?tab=beneficiary", { state: { notice: res.message } });
     } catch (err) {
       setConfirmDeleteOpen(false);
       setError(
@@ -227,7 +227,7 @@ export function BeneficiaryDetailPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-[13px] text-[#667085]">
             <Link
-              to="/beneficiaries"
+              to="/destinations?tab=beneficiary"
               className="text-[#475467] no-underline hover:text-[#101828]"
             >
               Beneficiaries
@@ -240,7 +240,7 @@ export function BeneficiaryDetailPage() {
 
           <button
             type="button"
-            onClick={() => navigate("/beneficiaries")}
+            onClick={() => navigate("/destinations?tab=beneficiary")}
             className="cursor-pointer rounded-[10px] border border-[#EAECF0] bg-[#FFFFFF] px-3 py-1.5 text-[13px] font-medium text-[#344054] hover:bg-[#F9FAFB]"
           >
             ← All Beneficiaries
@@ -284,7 +284,7 @@ export function BeneficiaryDetailPage() {
             </p>
             <button
               type="button"
-              onClick={() => navigate("/beneficiaries")}
+              onClick={() => navigate("/destinations?tab=beneficiary")}
               className="mt-5 h-[42px] cursor-pointer rounded-[12px] border-0 bg-[#249AF3] px-5 text-[14px] font-medium text-[#FFFFFF]"
             >
               Return to Beneficiaries

@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from app.models.user import User
 
 BeneficiaryCategory = Literal[
+    "Emergency",
     "Family",
     "Personal",
     "Rent",
@@ -34,6 +35,7 @@ BeneficiaryCategory = Literal[
 ]
 
 VALID_BENEFICIARY_CATEGORIES: tuple[str, ...] = (
+    "Emergency",
     "Family",
     "Personal",
     "Rent",
@@ -55,7 +57,7 @@ class Beneficiary(Base):
     __table_args__ = (
         CheckConstraint(
             "category IN ("
-            "'Family', 'Personal', 'Rent', 'Utilities', "
+            "'Emergency', 'Family', 'Personal', 'Rent', 'Utilities', "
             "'Education', 'Bills', 'Other'"
             ")",
             name="category",

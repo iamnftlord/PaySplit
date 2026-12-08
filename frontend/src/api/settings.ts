@@ -1,6 +1,7 @@
 import { apiRequest } from "./client";
 import type { OnboardingStatusResponse } from "./profile";
 import type { ExpectedSalaryScheduleResponse, SalaryAccountRead } from "./salary";
+import type { WalletRead } from "./wallets";
 
 export interface SettingsUserProfileRead {
   id: string;
@@ -12,6 +13,11 @@ export interface SettingsUserProfileRead {
   phone_number: string | null;
   profile_completed: boolean;
   expected_salary_day: number | null;
+  employer_name: string | null;
+  monthly_salary_baseline_kobo: number | null;
+  salary_currency: string;
+  profile_photo_data_url: string | null;
+  password_updated_at: string | null;
   is_active: boolean;
   created_at: string;
 }
@@ -32,17 +38,22 @@ export interface AccountSettingsOverviewResponse {
   salary_account: SalaryAccountRead | null;
   masked_salary_account_number: string | null;
   expected_salary: ExpectedSalaryScheduleResponse;
+  wallets: WalletRead[];
   can_close_account: boolean;
   close_account_blocked_reason: string | null;
   closure_policy_notes: string[];
 }
 
 export interface ProfileSettingsUpdatePayload {
-  first_name: string;
-  last_name: string;
+  first_name?: string;
+  last_name?: string;
   country?: string | null;
   phone_number?: string | null;
   expected_salary_day?: number | null;
+  employer_name?: string | null;
+  monthly_salary_baseline_kobo?: number | null;
+  salary_currency?: string | null;
+  profile_photo_data_url?: string | null;
   current_password?: string | null;
 }
 

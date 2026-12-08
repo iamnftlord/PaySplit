@@ -1,6 +1,7 @@
 import { apiRequest } from "./client";
 
 export type BeneficiaryCategory =
+  | "Emergency"
   | "Family"
   | "Personal"
   | "Rent"
@@ -10,6 +11,7 @@ export type BeneficiaryCategory =
   | "Other";
 
 export const BENEFICIARY_CATEGORIES: readonly BeneficiaryCategory[] = [
+  "Emergency",
   "Family",
   "Personal",
   "Rent",

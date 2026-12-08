@@ -154,7 +154,7 @@ export function BeneficiaryCreatePage() {
           }
         );
       } else {
-        navigate("/beneficiaries", {
+        navigate("/destinations?tab=beneficiary", {
           state: {
             notice: `Beneficiary "${detail.beneficiary.name}" (${detail.beneficiary.account_number_masked}) saved. No transfer was initiated.`,
           },
@@ -183,7 +183,7 @@ export function BeneficiaryCreatePage() {
       <main className="mx-auto max-w-[720px] px-4 py-8 sm:px-8">
         <div className="mb-4 flex items-center gap-2 text-[13px] text-[#667085]">
           <Link
-            to="/beneficiaries"
+            to="/destinations?tab=beneficiary"
             className="text-[#475467] no-underline hover:text-[#101828]"
           >
             Beneficiaries

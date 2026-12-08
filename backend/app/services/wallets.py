@@ -13,7 +13,13 @@ from app.models.ledger import LedgerAccount, LedgerEntry, LedgerTransaction
 from app.models.salary import SalaryAccount
 from app.models.split_rule import SplitRule
 from app.models.user import User
-from app.models.wallet import VALID_WALLET_CATEGORIES, WALLET_CATEGORY_LOOKUP, Wallet
+from app.models.wallet import (
+    VALID_WALLET_ACCENT_COLORS,
+    VALID_WALLET_CATEGORIES,
+    WALLET_ACCENT_COLOR_LOOKUP,
+    WALLET_CATEGORY_LOOKUP,
+    Wallet,
+)
 from app.schemas.split_rule import format_percentage_from_bps
 from app.schemas.wallet import (
     WalletActivityItem,
@@ -272,6 +278,7 @@ def _serialize_wallet(
         ledger_account_id=wallet.ledger_account_id,
         name=wallet.name,
         category=wallet.category,  # type: ignore[arg-type]
+        accent_color=wallet.accent_color,  # type: ignore[arg-type]
         description=wallet.description,
         currency=wallet.currency,
         target_amount_kobo=wallet.target_amount_kobo,
@@ -330,6 +337,7 @@ def create_wallet(
     user: User,
     name: str,
     category: str,
+    accent_color: str | None = None,
     target_amount_kobo: int | None = None,
     description: str | None = None,
     currency: str = "NGN",
@@ -345,6 +353,14 @@ def create_wallet(
         raise WalletValidationError(
             f"Unsupported wallet category. Choose one of: {', '.join(VALID_WALLET_CATEGORIES)}."
         )
+
+    normalized_accent: str | None = None
+    if accent_color is not None and accent_color.strip():
+        normalized_accent = WALLET_ACCENT_COLOR_LOOKUP.get(accent_color.strip().lower())
+        if normalized_accent is None:
+            raise WalletValidationError(
+                f"Unsupported accent color. Choose one of: {', '.join(VALID_WALLET_ACCENT_COLORS)}."
+            )
 
     if target_amount_kobo is not None:
         validate_kobo_amount(target_amount_kobo, field_name="target_amount_kobo")
@@ -368,6 +384,7 @@ def create_wallet(
         ledger_account_id=ledger_account.id,
         name=cleaned_name[:100],
         category=normalized_category,
+        accent_color=normalized_accent,
         target_amount_kobo=target_amount_kobo,
         description=cleaned_description,
         currency=ledger_account.currency,
@@ -612,6 +629,7 @@ def update_wallet(
     fields_set: set[str],
     name: str | None = None,
     category: str | None = None,
+    accent_color: str | None = None,
     target_amount_kobo: int | None = None,
     description: str | None = None,
     move_to_salary_supported: bool = False,
@@ -636,6 +654,19 @@ def update_wallet(
                 f"Unsupported wallet category. Choose one of: {', '.join(VALID_WALLET_CATEGORIES)}."
             )
         wallet.category = normalized
+
+    if "accent_color" in fields_set:
+        if accent_color is None or not accent_color.strip():
+            wallet.accent_color = None
+        else:
+            normalized_accent = WALLET_ACCENT_COLOR_LOOKUP.get(
+                accent_color.strip().lower()
+            )
+            if normalized_accent is None:
+                raise WalletValidationError(
+                    f"Unsupported accent color. Choose one of: {', '.join(VALID_WALLET_ACCENT_COLORS)}."
+                )
+            wallet.accent_color = normalized_accent
 
     if "target_amount_kobo" in fields_set:
         if target_amount_kobo is not None:
