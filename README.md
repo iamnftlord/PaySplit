@@ -36,6 +36,36 @@ PaySplit is an automated salary routing and money-management web application bui
 
 ---
 
+## Tool-Choice Writeup
+
+Each layer of PaySplit was chosen to balance financial correctness (integer accounting, ACID locks, webhook signature verification), Nigerian fintech integration readiness, and fast full-stack iteration:
+
+### Languages
+- **Python (`>=3.12`)**: Used for the backend API, double-entry ledger, split engine, and provider adapters due to strong financial/data-modeling ergonomics, native `int` precision for exact kobo arithmetic, and mature database tooling.
+- **TypeScript (`~5.7`)**: Used across the entire frontend (`tsc -b --noEmit` enforced in CI/local checks) to keep API contracts, money formatting/parsing helpers, and route/modal states type-safe from backend schema to UI component.
+- **SQL (PostgreSQL)**: Used via SQLAlchemy and Alembic for relational constraints, partial unique indexes (`idempotency_key`), and row-level pessimistic locking.
+
+### Backend Frameworks & Libraries
+- **FastAPI & Uvicorn**: Chosen for clean dependency injection (`Depends` for DB sessions, JWT auth, KYC gating, and swappable providers), automatic OpenAPI documentation (`/docs`), and async raw-body reading needed for HMAC webhook verification.
+- **SQLAlchemy 2 & Alembic (`psycopg2-binary`)**: Chosen for explicit transaction boundaries, `SELECT ... FOR UPDATE` locks during concurrent split execution/reconciliation, and reproducible database migrations.
+- **Pydantic v2**: Chosen to enforce strict input boundaries (11-digit BVN/NINs, 10-digit NUBANs, integer kobo limits, fixed/percentage bounds) before requests reach business logic.
+- **`httpx`**: Chosen for Paystack and Dojah HTTP integrations because its `MockTransport` capability enables realistic transport-level unit and integration testing without brittle monkeypatching of internals.
+- **PyJWT & `pwdlib[argon2]`**: Chosen for stateless bearer authentication and modern Argon2 password hashing.
+- **Pytest & Ruff**: Chosen for database-rolled-back integration tests and consistent formatting/linting.
+
+### Frontend Frameworks & Tools
+- **React 19 & React Router v7 (`react-router-dom`)**: Chosen for composable views, protected routes (`RequireVerifiedAuth`), modal-over-page workflows (Destinations, Split Rules, KYC Approval), and URL query parameter handling (`?reference=` / `?trxref=` on Paystack Checkout returns).
+- **Tailwind CSS v4 (`@tailwindcss/vite`)**: Chosen for fast, consistent implementation of responsive breakpoints across mobile, tablet, and desktop layouts with minimal custom CSS overhead.
+- **Vite 6**: Chosen for instant HMR during development and built-in dev proxying (`vite.config.ts`) routing API and webhook calls to FastAPI on port `8000`.
+
+### Platforms, Databases & Sandboxes
+- **PostgreSQL**: Chosen over lightweight file DBs (like SQLite in runtime) because financial ledgers require true concurrency control (`SELECT ... FOR UPDATE`), `CHECK` constraints, and strict transactional rollback guarantees.
+- **Paystack (API + Test Mode `sk_test_` / `pk_test_`)**: Chosen as the payment gateway for Nigeria Naira infrastructure—providing bank lists, NUBAN account resolution (`/bank/resolve`), Dedicated Virtual Accounts, Standard Checkout deposits, outbound transfers, and `HMAC-SHA512` (`X-Paystack-Signature`) webhooks. Paired with a local `MockProvider` so development and automated suites work offline.
+- **Dojah (Sandbox `https://sandbox.dojah.io` + `MockDojahKycProvider`)**: Chosen for Nigeria-native KYC (BVN & NIN lookup plus ML biometric liveness via `/api/v1/ml/liveness`) with sandbox test identities (`22222222222` / `70123456789`) and dual mock/sandbox switching via `DOJAH_MODE`.
+- **Termii / SMTP / Console (`EmailSender`)**: Abstracted so email verification and payout alerts run zero-config in local development (`console` / Termii `mock`) and swap cleanly to `smtp` or live Termii in production.
+
+---
+
 ## Prerequisites
 
 - **Python** `>= 3.12`
