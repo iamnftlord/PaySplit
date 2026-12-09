@@ -18,6 +18,7 @@ load_dotenv(_BACKEND_DIR / ".env", override=True)
 
 _VALID_APP_ENVS = frozenset({"development", "test", "staging", "production"})
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+_VALID_PAYMENT_PROVIDERS = frozenset({"mock", "paystack"})
 _VALID_EMAIL_PROVIDERS = frozenset({"auto", "console", "smtp", "termii"})
 _VALID_TERMII_MODES = frozenset({"mock", "live"})
 _VALID_KYC_PROVIDERS = frozenset({"mock", "dojah"})
@@ -104,6 +105,11 @@ class Settings:
     dojah_webhook_secret: str | None = None
     dojah_timeout_seconds: int = 15
     dojah_liveness_threshold: float = 50.0
+    paystack_base_url: str = "https://api.paystack.co"
+    paystack_secret_key: str | None = None
+    paystack_public_key: str | None = None
+    paystack_preferred_bank: str = "wema-bank"
+    paystack_timeout_seconds: int = 20
 
     def __post_init__(self) -> None:
         if self.app_env not in _VALID_APP_ENVS:
@@ -175,6 +181,17 @@ class Settings:
                 )
         if self.is_production and self.kyc_provider == "dojah" and self.dojah_mode == "mock":
             raise ValueError("Mock Dojah KYC mode cannot be used in production.")
+        if self.payment_provider not in _VALID_PAYMENT_PROVIDERS:
+            raise ValueError(
+                f"PAYMENT_PROVIDER must be one of {sorted(_VALID_PAYMENT_PROVIDERS)}, "
+                f"got {self.payment_provider!r}"
+            )
+        if self.payment_provider == "paystack" and not self.paystack_secret_key:
+            raise ValueError(
+                "PAYSTACK_SECRET_KEY is required when PAYMENT_PROVIDER='paystack'."
+            )
+        if self.is_production and self.payment_provider == "mock":
+            raise ValueError("Mock payment provider cannot be used in production.")
 
     @property
     def resolved_email_provider(self) -> str:
@@ -277,4 +294,12 @@ def get_settings() -> Settings:
         dojah_webhook_secret=_optional_str("DOJAH_WEBHOOK_SECRET"),
         dojah_timeout_seconds=_parse_positive_int("DOJAH_TIMEOUT_SECONDS", 15),
         dojah_liveness_threshold=dojah_liveness_threshold,
+        paystack_base_url=os.getenv("PAYSTACK_BASE_URL", "https://api.paystack.co")
+        .strip()
+        .rstrip("/"),
+        paystack_secret_key=_optional_str("PAYSTACK_SECRET_KEY"),
+        paystack_public_key=_optional_str("PAYSTACK_PUBLIC_KEY"),
+        paystack_preferred_bank=os.getenv("PAYSTACK_PREFERRED_BANK", "wema-bank").strip()
+        or "wema-bank",
+        paystack_timeout_seconds=_parse_positive_int("PAYSTACK_TIMEOUT_SECONDS", 20),
     )

@@ -51,3 +51,24 @@ def test_settings_rejects_default_jwt_secret_in_production() -> None:
     kwargs["app_env"] = "production"
     with pytest.raises(ValueError, match="JWT_SECRET_KEY"):
         Settings(**kwargs)
+
+
+def test_settings_paystack_requires_secret_key() -> None:
+    kwargs = _base_kwargs()
+    kwargs["payment_provider"] = "paystack"
+    with pytest.raises(ValueError, match="PAYSTACK_SECRET_KEY"):
+        Settings(**kwargs)
+
+    kwargs["paystack_secret_key"] = "sk_test_example_secret_12345"
+    settings = Settings(**kwargs)
+    assert settings.payment_provider == "paystack"
+
+
+def test_settings_rejects_mock_payment_provider_in_production() -> None:
+    kwargs = _base_kwargs()
+    kwargs["app_env"] = "production"
+    kwargs["jwt_secret_key"] = "a" * 32
+    kwargs["email_provider"] = "smtp"
+    kwargs["smtp_host"] = "smtp.example.com"
+    with pytest.raises(ValueError, match="Mock payment provider cannot be used in production"):
+        Settings(**kwargs)

@@ -116,3 +116,38 @@ class IncomingPaymentWebhookRequest(BaseModel):
     narration: str | None = None
     sender_name: str | None = None
     sender_bank: str | None = None
+
+
+class SalaryFundingInitRequest(BaseModel):
+    """Initialize a Paystack Checkout salary deposit for the authenticated user."""
+
+    amount_kobo: int = Field(ge=10_000, le=500_000_000_00)
+    callback_url: str | None = Field(default=None, max_length=500)
+
+
+class SalaryFundingInitResponse(BaseModel):
+    """Checkout redirect details returned to the frontend."""
+
+    provider: str
+    reference: str
+    authorization_url: str
+    access_code: str | None = None
+    amount_kobo: int
+    formatted_amount: str
+
+
+class SalaryFundingVerifyRequest(BaseModel):
+    """Verify and settle an initialized salary funding transaction by reference."""
+
+    reference: str = Field(min_length=4, max_length=128)
+    amount_kobo: int | None = Field(default=None, ge=10_000, le=500_000_000_00)
+
+
+class PaystackWebhookResponse(BaseModel):
+    """Response acknowledged cleanly back to Paystack webhook caller."""
+
+    received: bool = True
+    event: str
+    handled: bool = True
+    duplicate: bool = False
+    message: str

@@ -31,6 +31,13 @@ from app.providers.kyc import (
 )
 from app.providers.mock_kyc import MockKycProvider
 from app.providers.mock_payment import MockProvider
+from app.providers.paystack import (
+    PaystackCheckoutInitResult,
+    PaystackCheckoutVerifyResult,
+    PaystackProvider,
+    normalize_paystack_reference,
+    verify_paystack_webhook_signature,
+)
 from app.providers.payment import (
     AccountLookupRequest,
     AccountLookupResult,
@@ -59,6 +66,9 @@ __all__ = [
     "MockProvider",
     "PaySplitKycStatus",
     "PaymentProvider",
+    "PaystackCheckoutInitResult",
+    "PaystackCheckoutVerifyResult",
+    "PaystackProvider",
     "ProviderAuthError",
     "ProviderError",
     "ProviderIdentityRequest",
@@ -78,6 +88,8 @@ __all__ = [
     "get_kyc_provider",
     "get_payment_provider",
     "map_provider_kyc_status",
+    "normalize_paystack_reference",
+    "verify_paystack_webhook_signature",
 ]
 
 
@@ -85,9 +97,24 @@ __all__ = [
 def _cached_payment_provider(
     payment_provider: str,
     mock_webhook_secret: str | None,
+    paystack_base_url: str,
+    paystack_secret_key: str | None,
+    paystack_preferred_bank: str,
+    paystack_timeout_seconds: int,
 ) -> PaymentProvider:
     if payment_provider == "mock":
         return MockProvider(webhook_secret=mock_webhook_secret)
+    if payment_provider == "paystack":
+        if not paystack_secret_key:
+            raise ValueError(
+                "PAYSTACK_SECRET_KEY must be set when PAYMENT_PROVIDER='paystack'."
+            )
+        return PaystackProvider(
+            secret_key=paystack_secret_key,
+            base_url=paystack_base_url,
+            preferred_bank=paystack_preferred_bank,
+            timeout_seconds=paystack_timeout_seconds,
+        )
     raise ValueError(f"Unsupported payment provider: {payment_provider}")
 
 
@@ -98,6 +125,10 @@ def get_payment_provider() -> PaymentProvider:
     return _cached_payment_provider(
         settings.payment_provider,
         settings.mock_webhook_secret,
+        settings.paystack_base_url,
+        settings.paystack_secret_key,
+        settings.paystack_preferred_bank,
+        settings.paystack_timeout_seconds,
     )
 
 
@@ -108,6 +139,10 @@ def get_active_payment_provider(
     return _cached_payment_provider(
         settings.payment_provider,
         settings.mock_webhook_secret,
+        settings.paystack_base_url,
+        settings.paystack_secret_key,
+        settings.paystack_preferred_bank,
+        settings.paystack_timeout_seconds,
     )
 
 

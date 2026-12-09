@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.api.deps import require_kyc_approved, require_verified_email
@@ -13,18 +13,31 @@ from app.core.database import get_db
 from app.models.salary import SalaryAccount
 from app.models.user import User
 from app.providers import PaymentProvider, get_active_payment_provider
-from app.providers.exceptions import ProviderAuthError, ProviderValidationError
+from app.providers.exceptions import (
+    ProviderAuthError,
+    ProviderUnavailableError,
+    ProviderValidationError,
+)
 from app.services.email import EmailSender, get_email_sender
 from app.schemas.salary import (
     ExpectedSalaryDayUpdateRequest,
     ExpectedSalaryScheduleResponse,
     IncomingPaymentRead,
     IncomingPaymentWebhookResponse,
+    PaystackWebhookResponse,
     SalaryAccountBalanceSummary,
     SalaryAccountDetailResponse,
     SalaryAccountRead,
+    SalaryFundingInitRequest,
+    SalaryFundingInitResponse,
+    SalaryFundingVerifyRequest,
 )
 from app.services.ledger import format_kobo_as_ngn, get_account_balance
+from app.services.paystack_service import (
+    handle_paystack_webhook,
+    initialize_salary_funding_checkout,
+    verify_salary_funding_checkout,
+)
 from app.services.salary import (
     IncomingPaymentValidationError,
     SalaryAccountNotFoundError,
@@ -232,3 +245,136 @@ def receive_incoming_payment_webhook(
             result.balance.available_balance_kobo
         ),
     )
+
+
+@router.post(
+    "/fund/initialize",
+    response_model=SalaryFundingInitResponse,
+    status_code=status.HTTP_200_OK,
+)
+def initialize_salary_funding_route(
+    payload: SalaryFundingInitRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_kyc_approved),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+) -> SalaryFundingInitResponse:
+    """Initialize a Paystack Checkout salary deposit for the authenticated KYC user."""
+    try:
+        return initialize_salary_funding_checkout(
+            db,
+            user=current_user,
+            amount_kobo=payload.amount_kobo,
+            callback_url=payload.callback_url,
+            settings=settings,
+            payment_provider=payment_provider,
+        )
+    except SalaryProvisioningPreconditionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ProviderAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+    except ProviderValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/fund/verify",
+    response_model=IncomingPaymentWebhookResponse,
+    status_code=status.HTTP_200_OK,
+)
+def verify_salary_funding_route(
+    payload: SalaryFundingVerifyRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_kyc_approved),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
+) -> IncomingPaymentWebhookResponse:
+    """Verify a Paystack Checkout salary deposit and trigger idempotent salary split."""
+    try:
+        return verify_salary_funding_checkout(
+            db,
+            user=current_user,
+            reference=payload.reference,
+            fallback_amount_kobo=payload.amount_kobo,
+            settings=settings,
+            payment_provider=payment_provider,
+            email_sender=email_sender,
+        )
+    except SalaryProvisioningPreconditionError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ProviderAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+    except ProviderValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except ProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
+
+
+@webhooks_router.post(
+    "/paystack",
+    response_model=PaystackWebhookResponse,
+    status_code=status.HTTP_200_OK,
+)
+async def receive_paystack_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    payment_provider: PaymentProvider = Depends(get_active_payment_provider),
+    email_sender: EmailSender = Depends(get_email_sender),
+    x_paystack_signature: str | None = Header(
+        default=None, alias="X-Paystack-Signature"
+    ),
+) -> PaystackWebhookResponse:
+    """Process HMAC-SHA512 signed Paystack webhooks idempotently (charge, VA, transfer)."""
+    raw_body = await request.body()
+    try:
+        return handle_paystack_webhook(
+            db,
+            raw_body=raw_body,
+            signature=x_paystack_signature,
+            settings=settings,
+            payment_provider=payment_provider,
+            email_sender=email_sender,
+        )
+    except ProviderAuthError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+    except (ProviderValidationError, IncomingPaymentValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except SalaryAccountNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc

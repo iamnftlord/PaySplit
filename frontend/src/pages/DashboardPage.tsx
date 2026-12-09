@@ -527,7 +527,7 @@ export function DashboardPage() {
               <button
                 type="button"
                 onClick={() =>
-                  navigate(kycUnlocked ? "/salary-account" : "/kyc")
+                  navigate(kycUnlocked ? "/settings" : "/kyc")
                 }
                 className="cursor-pointer border-0 bg-transparent p-0 font-medium text-[#249AF3] hover:text-[#1A8CE3]"
               >

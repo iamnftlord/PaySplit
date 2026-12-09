@@ -104,6 +104,25 @@ export function fetchExpectedSalaryDate(
   );
 }
 
+export interface SalaryFundingInitResponse {
+  provider: string;
+  reference: string;
+  authorization_url: string;
+  access_code?: string | null;
+  amount_kobo: number;
+  formatted_amount: string;
+}
+
+export interface IncomingPaymentWebhookResponse {
+  received: boolean;
+  duplicate: boolean;
+  status_changed: boolean;
+  message: string;
+  payment?: IncomingPaymentRead | null;
+  salary_account_balance_kobo?: number | null;
+  formatted_available_balance?: string | null;
+}
+
 export function updateExpectedSalaryDate(
   token: string,
   expected_salary_day: number | null
@@ -116,4 +135,26 @@ export function updateExpectedSalaryDate(
       body: JSON.stringify({ expected_salary_day }),
     }
   );
+}
+
+export function initializeSalaryFunding(
+  token: string,
+  payload: { amount_kobo: number; callback_url?: string | null }
+): Promise<SalaryFundingInitResponse> {
+  return apiRequest<SalaryFundingInitResponse>("/salary-account/fund/initialize", {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload),
+  });
+}
+
+export function verifySalaryFunding(
+  token: string,
+  payload: { reference: string; amount_kobo?: number | null }
+): Promise<IncomingPaymentWebhookResponse> {
+  return apiRequest<IncomingPaymentWebhookResponse>("/salary-account/fund/verify", {
+    method: "POST",
+    token,
+    body: JSON.stringify(payload),
+  });
 }

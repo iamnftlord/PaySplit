@@ -1,19 +1,22 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError } from "../api/client";
 import { fetchKycStatus } from "../api/kyc";
 import {
   fetchExpectedSalaryDate,
   fetchSalaryAccount,
+  initializeSalaryFunding,
   provisionSalaryAccount,
   retrySalaryAccountProvisioning,
   updateExpectedSalaryDate,
+  verifySalaryFunding,
   type ExpectedSalaryScheduleResponse,
   type IncomingPaymentStatus,
   type SalaryAccountDetailResponse,
 } from "../api/salary";
 import { DashboardLayout } from "../components/DashboardLayout";
 import { useAuth } from "../context/AuthContext";
+import { parseOptionalNairaToKobo } from "../utils/wallet";
 
 const DAYS_OF_MONTH = Array.from({ length: 31 }, (_, i) => i + 1);
 
@@ -64,6 +67,7 @@ function IncomingStatusBadge({ status }: { status: IncomingPaymentStatus }) {
 
 export function SalaryAccountPage() {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { token } = useAuth();
 
   const [kycUnlocked, setKycUnlocked] = useState<boolean>(false);
@@ -76,7 +80,13 @@ export function SalaryAccountPage() {
   const [error, setError] = useState<string | null>(null);
   const [scheduleFeedback, setScheduleFeedback] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [fundAmountInput, setFundAmountInput] = useState<string>("");
+  const [fundingBusy, setFundingBusy] = useState<boolean>(false);
+  const [verifyingFunding, setVerifyingFunding] = useState<boolean>(false);
+  const [fundingFeedback, setFundingFeedback] = useState<string | null>(null);
+  const [fundingError, setFundingError] = useState<string | null>(null);
   const autoProvisionAttempted = useRef(false);
+  const verifiedRefGuard = useRef<string | null>(null);
 
   const loadData = useCallback(
     async (signal?: AbortSignal) => {
@@ -136,6 +146,116 @@ export function SalaryAccountPage() {
     void loadData(controller.signal);
     return () => controller.abort();
   }, [loadData]);
+
+  useEffect(() => {
+    const ref =
+      searchParams.get("paystack_ref") ||
+      searchParams.get("reference") ||
+      searchParams.get("trxref");
+    if (!token || !ref || verifiedRefGuard.current === ref) {
+      return;
+    }
+    verifiedRefGuard.current = ref;
+
+    const mockAmountRaw = searchParams.get("mock_amount");
+    const parsedMockAmount =
+      mockAmountRaw && /^\d+$/.test(mockAmountRaw)
+        ? Number.parseInt(mockAmountRaw, 10)
+        : null;
+
+    let cancelled = false;
+    setVerifyingFunding(true);
+    setFundingError(null);
+    setFundingFeedback(null);
+
+    void (async () => {
+      try {
+        const res = await verifySalaryFunding(token, {
+          reference: ref,
+          amount_kobo:
+            parsedMockAmount !== null && parsedMockAmount > 0
+              ? parsedMockAmount
+              : null,
+        });
+        if (cancelled) return;
+
+        const nextParams = new URLSearchParams(searchParams);
+        nextParams.delete("paystack_ref");
+        nextParams.delete("reference");
+        nextParams.delete("trxref");
+        nextParams.delete("mock_amount");
+        setSearchParams(nextParams, { replace: true });
+
+        await loadData();
+        if (cancelled) return;
+
+        setFundAmountInput("");
+        setFundingFeedback(
+          `${res.message}${
+            res.formatted_available_balance
+              ? ` Available balance: ${res.formatted_available_balance}.`
+              : ""
+          }`
+        );
+      } catch (err) {
+        if (cancelled) return;
+        setFundingError(
+          err instanceof ApiError
+            ? err.message
+            : "Unable to verify your Paystack payment right now."
+        );
+      } finally {
+        if (!cancelled) {
+          setVerifyingFunding(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, searchParams, setSearchParams, loadData]);
+
+  async function handleInitializePaystackFunding(event: FormEvent) {
+    event.preventDefault();
+    if (!token) return;
+    setFundingError(null);
+    setFundingFeedback(null);
+
+    const parsed = parseOptionalNairaToKobo(fundAmountInput);
+    if (parsed.error) {
+      setFundingError(parsed.error);
+      return;
+    }
+    if (parsed.kobo === null || parsed.kobo < 10_000) {
+      setFundingError("Minimum Paystack funding amount is ₦100.");
+      return;
+    }
+
+    setFundingBusy(true);
+    try {
+      const callbackUrl = `${window.location.origin}/salary-account`;
+      const initRes = await initializeSalaryFunding(token, {
+        amount_kobo: parsed.kobo,
+        callback_url: callbackUrl,
+      });
+
+      const resolvedUrl = new URL(initRes.authorization_url, window.location.origin);
+      if (resolvedUrl.origin === window.location.origin) {
+        navigate(`${resolvedUrl.pathname}${resolvedUrl.search}`, { replace: true });
+      } else {
+        window.location.assign(initRes.authorization_url);
+      }
+    } catch (err) {
+      setFundingError(
+        err instanceof ApiError
+          ? err.message
+          : "Unable to start Paystack checkout."
+      );
+    } finally {
+      setFundingBusy(false);
+    }
+  }
 
   async function handleProvisionOrRetry(retry: boolean) {
     if (!token) return;
@@ -436,6 +556,105 @@ export function SalaryAccountPage() {
                     </span>
                   )}
                 </div>
+
+                {/* Paystack Checkout Funding Panel */}
+                {account.status === "active" && (
+                  <div className="mt-5 rounded-[14px] border border-[#EAECF0] bg-[#F9FAFB] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="m-0 text-[14.5px] font-semibold text-[#101828]">
+                          Fund Salary via Paystack
+                        </h3>
+                        <p className="mt-0.5 mb-0 text-[12.5px] text-[#475467]">
+                          Deposit via card, bank transfer, or USSD (min ₦100). Confirmed deposits trigger your active split rules.
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center rounded-full border border-[#BAE6FD] bg-[#F0F9FF] px-2.5 py-0.5 text-[11px] font-semibold text-[#026AA2]">
+                        Paystack
+                      </span>
+                    </div>
+
+                    {verifyingFunding && (
+                      <div
+                        role="status"
+                        className="mt-3 rounded-[10px] border border-[#BAE6FD] bg-[#F0F9FF] px-3.5 py-2 text-[13px] font-medium text-[#026AA2]"
+                      >
+                        Verifying your Paystack payment and applying split rules...
+                      </div>
+                    )}
+
+                    {fundingFeedback && (
+                      <div
+                        role="status"
+                        className="mt-3 rounded-[10px] border border-[#ABEFC6] bg-[#ECFDF3] px-3.5 py-2 text-[13px] font-medium text-[#067647]"
+                      >
+                        {fundingFeedback}
+                      </div>
+                    )}
+
+                    {fundingError && (
+                      <div
+                        role="alert"
+                        className="mt-3 rounded-[10px] border border-[#FECACA] bg-[#FEF2F2] px-3.5 py-2 text-[13px] font-medium text-[#991B1B]"
+                      >
+                        {fundingError}
+                      </div>
+                    )}
+
+                    <form
+                      onSubmit={handleInitializePaystackFunding}
+                      className="mt-3.5 flex flex-col gap-3 sm:flex-row sm:items-end"
+                    >
+                      <div className="flex-1">
+                        <label
+                          htmlFor="paystack-fund-amount"
+                          className="mb-1.5 block text-[12.5px] font-medium text-[#344054]"
+                        >
+                          Deposit Amount (₦)
+                        </label>
+                        <input
+                          id="paystack-fund-amount"
+                          type="text"
+                          inputMode="decimal"
+                          value={fundAmountInput}
+                          onChange={(e) => {
+                            setFundAmountInput(e.target.value);
+                            setFundingError(null);
+                          }}
+                          placeholder="e.g. 250,000"
+                          className="h-[42px] w-full rounded-[10px] border border-[#D0D5DD] bg-[#FFFFFF] px-3.5 text-[14px] text-[#101828] focus:border-[#249AF3] focus:outline-none focus:ring-2 focus:ring-[#249AF3]/20"
+                        />
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={fundingBusy || verifyingFunding}
+                        className="h-[42px] shrink-0 cursor-pointer rounded-[10px] bg-[#0BA4DB] px-4 text-[13.5px] font-semibold text-[#FFFFFF] transition-colors hover:bg-[#088AB8] disabled:opacity-60"
+                      >
+                        {fundingBusy ? "Redirecting..." : "Fund with Paystack"}
+                      </button>
+                    </form>
+
+                    <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                      <span className="text-[11.5px] font-medium text-[#667085]">
+                        Quick amount:
+                      </span>
+                      {["50,000", "150,000", "500,000"].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setFundAmountInput(preset);
+                            setFundingError(null);
+                          }}
+                          className="cursor-pointer rounded-full border border-[#D0D5DD] bg-[#FFFFFF] px-2.5 py-0.5 text-[11.5px] font-medium text-[#344054] hover:bg-[#F2F4F7]"
+                        >
+                          ₦{preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </section>

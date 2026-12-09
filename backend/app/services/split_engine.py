@@ -55,8 +55,10 @@ from app.services.ledger import (
     get_account_balance,
     get_or_create_system_account,
     post_transaction,
+    reverse_transaction,
     settle_pending_transaction,
 )
+from app.providers.paystack import normalize_paystack_reference
 from app.services.split_planner import (
     PlannableRule,
     SplitPlan,
@@ -1356,6 +1358,168 @@ def reconcile_split_execution(
     return _serialize_execution(execution)
 
 
+def apply_outbound_transfer_webhook(
+    db: Session,
+    *,
+    provider_ref: str | None,
+    reference: str | None,
+    outcome: str,
+    failure_reason: str | None = None,
+    email_sender: "EmailSender | None" = None,
+) -> tuple[bool, bool, str]:
+    """Settle or reverse an outbound beneficiary SplitExecutionItem from an async transfer webhook.
+
+    Returns `(matched, changed, message)`.
+    """
+    norm_outcome = outcome.strip().lower()
+    clean_provider_ref = provider_ref.strip() if provider_ref else None
+    clean_ref = reference.strip().lower() if reference else None
+
+    item: SplitExecutionItem | None = None
+    if clean_provider_ref:
+        item = db.scalar(
+            select(SplitExecutionItem)
+            .where(SplitExecutionItem.provider_ref == clean_provider_ref)
+            .with_for_update()
+        )
+
+    if item is None and clean_ref:
+        pending_items = list(
+            db.scalars(
+                select(SplitExecutionItem)
+                .where(SplitExecutionItem.status == "pending")
+                .with_for_update()
+            ).all()
+        )
+        for cand in pending_items:
+            keys_to_check = [cand.idempotency_key]
+            for entry in cand.attempt_history or []:
+                akey = entry.get("attempt_idempotency_key")
+                if isinstance(akey, str) and akey:
+                    keys_to_check.append(akey)
+            if any(
+                normalize_paystack_reference(k) == clean_ref for k in keys_to_check
+            ):
+                item = cand
+                break
+
+    if item is None:
+        return False, False, "No matching split execution transfer found for webhook."
+
+    execution = db.scalar(
+        select(SplitExecution)
+        .options(*_execution_load_options())
+        .where(SplitExecution.id == item.execution_id)
+        .with_for_update()
+    )
+    if execution is None:
+        return False, False, "Parent split execution not found."
+
+    salary_account = db.scalar(
+        select(SalaryAccount)
+        .where(SalaryAccount.user_id == execution.user_id)
+        .with_for_update()
+    )
+    if salary_account is None:
+        return False, False, "Salary account not found for transfer item."
+
+    if clean_provider_ref and not item.provider_ref:
+        item.provider_ref = clean_provider_ref
+
+    if norm_outcome == "successful":
+        if item.status == "successful":
+            return True, False, "Duplicate transfer.success webhook ignored."
+        if item.status != "pending":
+            return (
+                True,
+                False,
+                f"Transfer item already finalized as '{item.status}'; success ignored.",
+            )
+        if item.ledger_transaction_id is not None:
+            settle_pending_transaction(
+                db,
+                item.ledger_transaction_id,
+                outcome="successful",
+                provider_reference=item.provider_ref or clean_ref,
+                auto_commit=False,
+            )
+        item.status = "successful"
+        item.actual_amount_kobo = item.requested_amount_kobo
+        item.reason = None
+        _append_attempt(
+            item,
+            attempt=item.retry_count + 1,
+            action="webhook",
+            attempt_idempotency_key=clean_ref or item.idempotency_key,
+            outcome="successful",
+            provider_ref=item.provider_ref,
+        )
+        msg = "Outbound transfer settled via Paystack webhook."
+
+    elif norm_outcome in {"failed", "reversed"}:
+        if item.status == "failed":
+            return True, False, f"Duplicate transfer.{norm_outcome} webhook ignored."
+
+        if item.status == "pending" and item.ledger_transaction_id is not None:
+            settle_pending_transaction(
+                db,
+                item.ledger_transaction_id,
+                outcome="failed",
+                provider_reference=item.provider_ref or clean_ref,
+                auto_commit=False,
+            )
+        elif (
+            norm_outcome == "reversed"
+            and item.status == "successful"
+            and item.ledger_transaction_id is not None
+        ):
+            reverse_transaction(
+                db,
+                item.ledger_transaction_id,
+                idempotency_key=f"paystack_rev:{clean_ref or item.provider_ref or item.id}",
+                reason=failure_reason or "Paystack transfer reversed.",
+                auto_commit=False,
+            )
+        elif item.status != "pending":
+            return (
+                True,
+                False,
+                f"Transfer item already finalized as '{item.status}'; event ignored.",
+            )
+
+        item.status = "failed"
+        item.actual_amount_kobo = 0
+        item.reason = (
+            failure_reason
+            or f"Transfer {norm_outcome} on Paystack; funds restored."
+        )
+        _append_attempt(
+            item,
+            attempt=item.retry_count + 1,
+            action="webhook",
+            attempt_idempotency_key=clean_ref or item.idempotency_key,
+            outcome="failed",
+            provider_ref=item.provider_ref,
+            reason=item.reason,
+        )
+        msg = f"Outbound transfer marked {norm_outcome} via Paystack webhook."
+    else:
+        return True, False, f"Ignored transfer webhook status '{norm_outcome}'."
+
+    db.add(item)
+    db.flush()
+    _refresh_execution_aggregates(
+        db, execution=execution, salary_account=salary_account
+    )
+    db.add(execution)
+    db.commit()
+    db.refresh(execution)
+    _dispatch_execution_item_notifications(
+        db, execution=execution, email_sender=email_sender
+    )
+    return True, True, msg
+
+
 def retry_split_execution_item(
     db: Session,
     *,
@@ -1450,3 +1614,165 @@ def retry_split_execution_item(
         db, execution=execution, email_sender=email_sender
     )
     return _serialize_execution(execution)
+
+
+def apply_outbound_transfer_webhook(
+    db: Session,
+    *,
+    provider_ref: str | None,
+    reference: str | None,
+    outcome: str,
+    failure_reason: str | None = None,
+    email_sender: "EmailSender | None" = None,
+) -> tuple[bool, bool, str]:
+    """Settle or reverse an outbound beneficiary SplitExecutionItem from an async transfer webhook.
+
+    Returns `(matched, changed, message)`.
+    """
+    norm_outcome = outcome.strip().lower()
+    clean_provider_ref = provider_ref.strip() if provider_ref else None
+    clean_ref = reference.strip().lower() if reference else None
+
+    item: SplitExecutionItem | None = None
+    if clean_provider_ref:
+        item = db.scalar(
+            select(SplitExecutionItem)
+            .where(SplitExecutionItem.provider_ref == clean_provider_ref)
+            .with_for_update()
+        )
+
+    if item is None and clean_ref:
+        pending_items = list(
+            db.scalars(
+                select(SplitExecutionItem)
+                .where(SplitExecutionItem.status == "pending")
+                .with_for_update()
+            ).all()
+        )
+        for cand in pending_items:
+            keys_to_check = [cand.idempotency_key]
+            for entry in cand.attempt_history or []:
+                akey = entry.get("attempt_idempotency_key")
+                if isinstance(akey, str) and akey:
+                    keys_to_check.append(akey)
+            if any(
+                normalize_paystack_reference(k) == clean_ref for k in keys_to_check
+            ):
+                item = cand
+                break
+
+    if item is None:
+        return False, False, "No matching split execution transfer found for webhook."
+
+    execution = db.scalar(
+        select(SplitExecution)
+        .options(*_execution_load_options())
+        .where(SplitExecution.id == item.execution_id)
+        .with_for_update()
+    )
+    if execution is None:
+        return False, False, "Parent split execution not found."
+
+    salary_account = db.scalar(
+        select(SalaryAccount)
+        .where(SalaryAccount.user_id == execution.user_id)
+        .with_for_update()
+    )
+    if salary_account is None:
+        return False, False, "Salary account not found for transfer item."
+
+    if clean_provider_ref and not item.provider_ref:
+        item.provider_ref = clean_provider_ref
+
+    if norm_outcome == "successful":
+        if item.status == "successful":
+            return True, False, "Duplicate transfer.success webhook ignored."
+        if item.status != "pending":
+            return (
+                True,
+                False,
+                f"Transfer item already finalized as '{item.status}'; success ignored.",
+            )
+        if item.ledger_transaction_id is not None:
+            settle_pending_transaction(
+                db,
+                item.ledger_transaction_id,
+                outcome="successful",
+                provider_reference=item.provider_ref or clean_ref,
+                auto_commit=False,
+            )
+        item.status = "successful"
+        item.actual_amount_kobo = item.requested_amount_kobo
+        item.reason = None
+        _append_attempt(
+            item,
+            attempt=item.retry_count + 1,
+            action="webhook",
+            attempt_idempotency_key=clean_ref or item.idempotency_key,
+            outcome="successful",
+            provider_ref=item.provider_ref,
+        )
+        msg = "Outbound transfer settled via Paystack webhook."
+
+    elif norm_outcome in {"failed", "reversed"}:
+        if item.status == "failed":
+            return True, False, f"Duplicate transfer.{norm_outcome} webhook ignored."
+
+        if item.status == "pending" and item.ledger_transaction_id is not None:
+            settle_pending_transaction(
+                db,
+                item.ledger_transaction_id,
+                outcome="failed",
+                provider_reference=item.provider_ref or clean_ref,
+                auto_commit=False,
+            )
+        elif (
+            norm_outcome == "reversed"
+            and item.status == "successful"
+            and item.ledger_transaction_id is not None
+        ):
+            reverse_transaction(
+                db,
+                item.ledger_transaction_id,
+                idempotency_key=f"paystack_rev:{clean_ref or item.provider_ref or item.id}",
+                reason=failure_reason or "Paystack transfer reversed.",
+                auto_commit=False,
+            )
+        elif item.status != "pending":
+            return (
+                True,
+                False,
+                f"Transfer item already finalized as '{item.status}'; event ignored.",
+            )
+
+        item.status = "failed"
+        item.actual_amount_kobo = 0
+        item.reason = (
+            failure_reason
+            or f"Transfer {norm_outcome} on Paystack; funds restored."
+        )
+        _append_attempt(
+            item,
+            attempt=item.retry_count + 1,
+            action="webhook",
+            attempt_idempotency_key=clean_ref or item.idempotency_key,
+            outcome="failed",
+            provider_ref=item.provider_ref,
+            reason=item.reason,
+        )
+        msg = f"Outbound transfer marked {norm_outcome} via Paystack webhook."
+    else:
+        return True, False, f"Ignored transfer webhook status '{norm_outcome}'."
+
+    db.add(item)
+    db.flush()
+    _refresh_execution_aggregates(
+        db, execution=execution, salary_account=salary_account
+    )
+    db.add(execution)
+    db.commit()
+    db.refresh(execution)
+    _dispatch_execution_item_notifications(
+        db, execution=execution, email_sender=email_sender
+    )
+    return True, True, msg
