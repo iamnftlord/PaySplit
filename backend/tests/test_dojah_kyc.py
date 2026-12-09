@@ -50,7 +50,8 @@ def _dojah_settings(
         email_verification_expire_minutes=base.email_verification_expire_minutes,
         resend_verification_cooldown_seconds=base.resend_verification_cooldown_seconds,
         resend_verification_max_per_hour=base.resend_verification_max_per_hour,
-        payment_provider=base.payment_provider,
+        payment_provider="paystack",
+        paystack_secret_key="sk_test_dojah_fixture",
         kyc_provider="dojah",
         mock_webhook_secret=base.mock_webhook_secret,
         cors_origins=base.cors_origins,
@@ -327,3 +328,69 @@ def test_placeholder_dojah_credentials_are_treated_as_unset_and_dev_falls_back(
             dojah_app_id=None,
             dojah_secret_key=None,
         )
+
+
+def test_live_dojah_survives_reload_and_normalizes_face_and_probability(monkeypatch) -> None:
+    scenarios = iter(
+        [
+            {
+                "entity": {
+                    "face": {"face_detected": False, "multiface_detected": False},
+                    "liveness": {"liveness_check": True, "liveness_probability": 0.95},
+                }
+            },
+            {
+                "entity": {
+                    "face": {"face_detected": True, "multiface_detected": False},
+                    "liveness": {"liveness_check": True, "liveness_probability": 0.95},
+                }
+            },
+        ]
+    )
+
+    class FakeClient:
+        def __init__(self, timeout: int) -> None:
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def post(self, url: str, json: dict, headers: dict) -> httpx.Response:
+            return httpx.Response(200, json=next(scenarios))
+
+    monkeypatch.setattr("app.providers.dojah.httpx.Client", FakeClient)
+
+    settings = _dojah_settings(dojah_mode="sandbox")
+    provider_before_reload = LiveDojahKycProvider(settings)
+
+    no_face_submit = provider_before_reload.submit_liveness(
+        ProviderLivenessSubmission(
+            user_id="u1",
+            country="NG",
+            identity_reference="dojah_bvn_1",
+            image_base64="data:image/png;base64,iVBORw0=",
+        )
+    )
+    ok_submit = provider_before_reload.submit_liveness(
+        ProviderLivenessSubmission(
+            user_id="u1",
+            country="NG",
+            identity_reference="dojah_bvn_1",
+            image_base64="data:image/png;base64,iVBORw0=",
+        )
+    )
+
+    # Simulate a fresh worker/reload with empty in-memory _liveness_results
+    provider_after_reload = LiveDojahKycProvider(settings)
+    no_face_res = provider_after_reload.fetch_liveness_result(
+        liveness_reference=no_face_submit.liveness_reference
+    )
+    assert no_face_res.mapped_status == "action_required"
+
+    ok_res = provider_after_reload.fetch_liveness_result(
+        liveness_reference=ok_submit.liveness_reference
+    )
+    assert ok_res.mapped_status == "approved"

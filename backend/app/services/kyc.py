@@ -138,6 +138,7 @@ def build_kyc_status_response(
     *,
     dev_verification_code: str | None = None,
     active_provider: str = "mock",
+    simulation_allowed: bool = False,
 ) -> KycStatusResponse:
     """Serialize safe KYC status and next-step guidance for the user."""
     jurisdiction = _build_jurisdiction_summary(user.country)
@@ -158,6 +159,7 @@ def build_kyc_status_response(
             restricted_actions_unlocked=False,
             can_retry_identity=bool(user.profile_completed and jurisdiction and jurisdiction.enabled),
             can_retry_liveness=False,
+            simulation_allowed=simulation_allowed,
         )
 
     unlocked = is_kyc_fully_approved(user, record)
@@ -191,6 +193,7 @@ def build_kyc_status_response(
         restricted_actions_unlocked=unlocked,
         can_retry_identity=can_retry_identity,
         can_retry_liveness=can_retry_liveness,
+        simulation_allowed=simulation_allowed,
         dev_verification_code=dev_verification_code,
         identity_verified_at=record.identity_verified_at,
         liveness_submitted_at=record.liveness_submitted_at,

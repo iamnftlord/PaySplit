@@ -457,8 +457,19 @@ class LiveDojahKycProvider(KycProvider):
                 raise ProviderUnavailableError("Invalid JSON response from Dojah liveness.") from exc
 
             entity = body.get("entity") if isinstance(body, dict) else None
+            face_block = entity.get("face") if isinstance(entity, dict) else None
             liveness_block = (
                 entity.get("liveness") if isinstance(entity, dict) else None
+            )
+            face_detected = (
+                face_block.get("face_detected")
+                if isinstance(face_block, dict)
+                else None
+            )
+            multiface_detected = (
+                face_block.get("multiface_detected")
+                if isinstance(face_block, dict)
+                else None
             )
             liveness_ok = bool(
                 isinstance(liveness_block, dict)
@@ -470,8 +481,24 @@ class LiveDojahKycProvider(KycProvider):
                 else None
             )
             probability = float(raw_prob) if isinstance(raw_prob, (int, float)) else 0.0
+            if 0.0 < probability <= 1.0:
+                probability *= 100.0
 
-            if liveness_ok and probability >= self._liveness_threshold:
+            if face_detected is False:
+                stored = _StoredDojahLiveness(
+                    raw_status="RETRY_LIVENESS",
+                    failure_reason="Dojah could not detect a face in the submitted photo.",
+                    next_action="Position your face clearly in good lighting and retake or upload a clear selfie.",
+                    probability=probability,
+                )
+            elif multiface_detected is True:
+                stored = _StoredDojahLiveness(
+                    raw_status="RETRY_LIVENESS",
+                    failure_reason="Multiple faces detected in the photo.",
+                    next_action="Ensure only your face is visible in the frame and retry.",
+                    probability=probability,
+                )
+            elif liveness_ok and probability >= self._liveness_threshold:
                 stored = _StoredDojahLiveness(
                     raw_status="VERIFIED",
                     failure_reason=None,
@@ -494,6 +521,17 @@ class LiveDojahKycProvider(KycProvider):
                     next_action="Ensure a live person is centered in the camera frame and retry.",
                     probability=probability,
                 )
+
+        # Sign outcome into the reference so reload/multi-worker sync never loses the verdict.
+        code_map = {"VERIFIED": "v", "RETRY_LIVENESS": "r", "FAILED": "f"}
+        code = code_map.get(stored.raw_status)
+        if code:
+            sig = hmac.new(
+                self._secret_key.encode("utf-8"),
+                f"{liveness_ref}:{code}".encode("utf-8"),
+                hashlib.sha256,
+            ).hexdigest()[:12]
+            liveness_ref = f"{liveness_ref}.{code}.{sig}"
 
         with self._lock:
             self._liveness_results[liveness_ref] = stored
@@ -519,6 +557,35 @@ class LiveDojahKycProvider(KycProvider):
 
         with self._lock:
             stored = self._liveness_results.get(liveness_reference)
+
+        if stored is None and "." in liveness_reference:
+            parts = liveness_reference.split(".")
+            if len(parts) == 3:
+                base_ref, code, sig = parts
+                expected_sig = hmac.new(
+                    self._secret_key.encode("utf-8"),
+                    f"{base_ref}:{code}".encode("utf-8"),
+                    hashlib.sha256,
+                ).hexdigest()[:12]
+                if hmac.compare_digest(sig, expected_sig):
+                    fallback_map = {
+                        "v": _StoredDojahLiveness(
+                            raw_status="VERIFIED",
+                            failure_reason=None,
+                            next_action="Dojah biometric liveness approved. Your financial features are unlocked.",
+                        ),
+                        "r": _StoredDojahLiveness(
+                            raw_status="RETRY_LIVENESS",
+                            failure_reason="Dojah could not confirm biometric liveness cleanly.",
+                            next_action="Position your face clearly in good lighting and retake the shot.",
+                        ),
+                        "f": _StoredDojahLiveness(
+                            raw_status="FAILED",
+                            failure_reason="Dojah biometric liveness check did not pass.",
+                            next_action="Ensure a live person is centered in the camera frame and retry.",
+                        ),
+                    }
+                    stored = fallback_map.get(code)
 
         if stored is None:
             return ProviderLivenessResult(

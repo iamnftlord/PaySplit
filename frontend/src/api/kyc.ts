@@ -43,6 +43,7 @@ export interface KycStatusResponse {
   restricted_actions_unlocked: boolean;
   can_retry_identity: boolean;
   can_retry_liveness: boolean;
+  simulation_allowed?: boolean;
   dev_verification_code: string | null;
   identity_verified_at: string | null;
   liveness_submitted_at: string | null;

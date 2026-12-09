@@ -104,6 +104,7 @@ class KycStatusResponse(BaseModel):
     restricted_actions_unlocked: bool = False
     can_retry_identity: bool = True
     can_retry_liveness: bool = False
+    simulation_allowed: bool = False
     dev_verification_code: str | None = None
     identity_verified_at: datetime | None = None
     liveness_submitted_at: datetime | None = None

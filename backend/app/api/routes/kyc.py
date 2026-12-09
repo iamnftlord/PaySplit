@@ -28,6 +28,7 @@ from app.services.kyc import (
     KycPreconditionError,
     KycProviderFailureError,
     KycVerificationError,
+    _is_mock_kyc_simulation_allowed,
     apply_liveness_provider_result,
     build_kyc_status_response,
     get_or_none_kyc_record,
@@ -56,6 +57,7 @@ def get_kyc_status(
         current_user,
         record,
         active_provider=settings.kyc_provider,
+        simulation_allowed=_is_mock_kyc_simulation_allowed(settings),
     )
 
 
@@ -102,6 +104,8 @@ def submit_identity(
         current_user,
         record,
         dev_verification_code=dev_code,
+        active_provider=settings.kyc_provider,
+        simulation_allowed=_is_mock_kyc_simulation_allowed(settings),
     )
 
 
@@ -130,7 +134,12 @@ def verify_identity_code(
             detail=str(exc),
         ) from exc
 
-    return build_kyc_status_response(current_user, record)
+    return build_kyc_status_response(
+        current_user,
+        record,
+        active_provider=settings.kyc_provider,
+        simulation_allowed=_is_mock_kyc_simulation_allowed(settings),
+    )
 
 
 @router.post(
@@ -172,7 +181,12 @@ def submit_liveness(
             detail=str(exc),
         ) from exc
 
-    return build_kyc_status_response(current_user, record)
+    return build_kyc_status_response(
+        current_user,
+        record,
+        active_provider=settings.kyc_provider,
+        simulation_allowed=_is_mock_kyc_simulation_allowed(settings),
+    )
 
 
 @router.post(
@@ -209,7 +223,12 @@ def sync_liveness(
             detail=str(exc),
         ) from exc
 
-    return build_kyc_status_response(current_user, record)
+    return build_kyc_status_response(
+        current_user,
+        record,
+        active_provider=settings.kyc_provider,
+        simulation_allowed=_is_mock_kyc_simulation_allowed(settings),
+    )
 
 
 @router.post(

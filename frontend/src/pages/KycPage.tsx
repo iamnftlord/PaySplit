@@ -239,15 +239,26 @@ function RadioIndicator({ selected }: { selected: boolean }) {
   );
 }
 
-export function KycPage() {
+export interface KycPageProps {
+  backgroundPreview?: boolean;
+  initialStatus?: KycStatusResponse | null;
+}
+
+export function KycPage({
+  backgroundPreview = false,
+  initialStatus = null,
+}: KycPageProps = {}) {
   const navigate = useNavigate();
   const { token, user, updateUser } = useAuth();
 
   const [countries, setCountries] = useState<CountryOption[]>(FALLBACK_COUNTRIES);
   const [countryCode, setCountryCode] = useState<string>(user?.country || "NG");
-  const [activeStep, setActiveStep] = useState<KycStepKey>(() =>
-    user?.profile_completed ? "identity_verification" : "profile_basics"
-  );
+  const [activeStep, setActiveStep] = useState<KycStepKey>(() => {
+    if (backgroundPreview) {
+      return "biometrics_liveness";
+    }
+    return user?.profile_completed ? "identity_verification" : "profile_basics";
+  });
 
   const initialCountry = useMemo(
     () =>
@@ -261,7 +272,7 @@ export function KycPage() {
   );
 
   // Step 2: Verification region & identity state
-  const [kycStatus, setKycStatus] = useState<KycStatusResponse | null>(null);
+  const [kycStatus, setKycStatus] = useState<KycStatusResponse | null>(initialStatus);
   const [region, setRegion] = useState<VerificationRegion>(() =>
     user?.country && user.country !== "NG" ? "international" : "nigeria"
   );
@@ -288,6 +299,7 @@ export function KycPage() {
   const bgVideoRef = useRef<HTMLVideoElement | null>(null);
   const ovalVideoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const selfieFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -310,7 +322,7 @@ export function KycPage() {
     if (!navigator.mediaDevices?.getUserMedia) {
       setCameraState("fallback");
       setCameraMessage(
-        "Camera preview is unavailable in this browser. Click Take shot to submit sandbox liveness."
+        "Camera preview is unavailable in this browser. Upload a clear JPG/PNG selfie photo below to continue."
       );
       return;
     }
@@ -325,7 +337,7 @@ export function KycPage() {
     } catch {
       setCameraState("fallback");
       setCameraMessage(
-        "Camera access was unavailable. You can still click Take shot for sandbox liveness."
+        "Camera access was unavailable. Allow camera access or upload a clear JPG/PNG selfie photo below."
       );
     }
   }, []);
@@ -343,6 +355,12 @@ export function KycPage() {
   }, [cameraState]);
 
   useEffect(() => {
+    if (backgroundPreview) {
+      setKycStatus(initialStatus);
+      setActiveStep("biometrics_liveness");
+      return;
+    }
+
     const controller = new AbortController();
     fetchSupportedCountries(controller.signal)
       .then((loaded) => {
@@ -388,10 +406,13 @@ export function KycPage() {
       controller.abort();
       stopCameraStream();
     };
-  }, [token, user?.profile_completed, navigate, stopCameraStream]);
+  }, [backgroundPreview, initialStatus, token, user?.profile_completed, navigate, stopCameraStream]);
 
   // Automatically request camera when entering Biometrics Liveness (if not pending/approved).
   useEffect(() => {
+    if (backgroundPreview) {
+      return;
+    }
     const status = kycStatus?.status ?? "not_started";
     if (
       activeStep === "biometrics_liveness" &&
@@ -407,6 +428,7 @@ export function KycPage() {
       setCameraState("idle");
     }
   }, [
+    backgroundPreview,
     activeStep,
     kycStatus?.status,
     capturedPhotoUrl,
@@ -592,6 +614,30 @@ export function KycPage() {
     setIntlNotice(placeholder);
   }
 
+  function handleSelfieFileUpload(event: ChangeEvent<HTMLInputElement>) {
+    setError(null);
+    const file = event.target.files?.[0] ?? null;
+    if (!file) return;
+    if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+      setError("Selfie photo must be a PNG or JPG image.");
+      return;
+    }
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError("Selfie photo must be 2MB or smaller.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setCapturedPhotoUrl(reader.result);
+        stopCameraStream();
+        setCameraState("idle");
+        setCameraMessage(null);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
   async function handleTakeShotAndSubmit() {
     setError(null);
     if (!token) {
@@ -599,7 +645,7 @@ export function KycPage() {
       return;
     }
 
-    let snapshotDataUrl: string | null = null;
+    let snapshotDataUrl: string | null = capturedPhotoUrl;
     if (
       cameraState === "ready" &&
       ovalVideoRef.current &&
@@ -616,18 +662,31 @@ export function KycPage() {
       }
     }
 
+    const simulationAllowed = Boolean(kycStatus?.simulation_allowed);
+    if (!snapshotDataUrl && !simulationAllowed) {
+      setError(
+        "Please take a camera selfie or upload a clear JPG/PNG selfie photo for verification."
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
-      const result = await submitKycLiveness(token, {
+      let result = await submitKycLiveness(token, {
         selfie_token: `selfie_${Date.now()}`,
         image_base64: snapshotDataUrl ?? undefined,
-        simulated_outcome: simulatedOutcome,
+        simulated_outcome: simulationAllowed ? simulatedOutcome : undefined,
       });
       if (snapshotDataUrl) {
         setCapturedPhotoUrl(snapshotDataUrl);
       }
       stopCameraStream();
       setCameraState("idle");
+
+      if (result.status === "pending_review" && !result.simulation_allowed) {
+        result = await syncKycLiveness(token);
+      }
+
       setKycStatus(result);
       if (result.status === "approved") {
         navigate("/kyc/approved", {
@@ -1496,34 +1555,36 @@ export function KycPage() {
                             </p>
                           </div>
 
-                          <div className="rounded-[12px] border border-[#EAECF0] bg-[#F9FAFB] p-4">
-                            <label
-                              htmlFor="sync_liveness_outcome"
-                              className="mb-1.5 block text-[12.5px] font-medium text-[#344054]"
-                            >
-                              Sandbox provider result
-                            </label>
-                            <select
-                              id="sync_liveness_outcome"
-                              value={simulatedOutcome}
-                              onChange={(e) =>
-                                setSimulatedOutcome(
-                                  e.target.value as SimulatedLivenessOutcome
-                                )
-                              }
-                              className="h-[42px] w-full rounded-[10px] border border-[#D0D5DD] bg-[#FFFFFF] px-3 text-[13.5px] text-[#101828]"
-                            >
-                              <option value="approved">
-                                Provider approves (Approved)
-                              </option>
-                              <option value="action_required">
-                                Unclear capture (Action required — Retry)
-                              </option>
-                              <option value="rejected">
-                                Identity mismatch (Rejected)
-                              </option>
-                            </select>
-                          </div>
+                          {kycStatus?.simulation_allowed && (
+                            <div className="rounded-[12px] border border-[#EAECF0] bg-[#F9FAFB] p-4">
+                              <label
+                                htmlFor="sync_liveness_outcome"
+                                className="mb-1.5 block text-[12.5px] font-medium text-[#344054]"
+                              >
+                                Sandbox provider result
+                              </label>
+                              <select
+                                id="sync_liveness_outcome"
+                                value={simulatedOutcome}
+                                onChange={(e) =>
+                                  setSimulatedOutcome(
+                                    e.target.value as SimulatedLivenessOutcome
+                                  )
+                                }
+                                className="h-[42px] w-full rounded-[10px] border border-[#D0D5DD] bg-[#FFFFFF] px-3 text-[13.5px] text-[#101828]"
+                              >
+                                <option value="approved">
+                                  Provider approves (Approved)
+                                </option>
+                                <option value="action_required">
+                                  Unclear capture (Action required — Retry)
+                                </option>
+                                <option value="rejected">
+                                  Identity mismatch (Rejected)
+                                </option>
+                              </select>
+                            </div>
+                          )}
                         </div>
                       ) : (
                         <>
@@ -1617,6 +1678,41 @@ export function KycPage() {
                               {cameraMessage}
                             </p>
                           )}
+
+                          <div className="mt-3 flex flex-wrap items-center justify-center gap-3">
+                            <input
+                              ref={selfieFileInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg"
+                              onChange={handleSelfieFileUpload}
+                              className="hidden"
+                              aria-label="Upload selfie photo"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => selfieFileInputRef.current?.click()}
+                              className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-medium text-[#249AF3] hover:text-[#1A8CE3] hover:underline"
+                            >
+                              {capturedPhotoUrl
+                                ? "Choose a different selfie photo"
+                                : "Or upload a selfie photo (JPG/PNG)"}
+                            </button>
+                            {capturedPhotoUrl && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCapturedPhotoUrl(null);
+                                  if (selfieFileInputRef.current) {
+                                    selfieFileInputRef.current.value = "";
+                                  }
+                                  void startCamera();
+                                }}
+                                className="cursor-pointer border-0 bg-transparent p-0 text-[12.5px] font-medium text-[#667085] hover:text-[#101828] hover:underline"
+                              >
+                                Retake with camera
+                              </button>
+                            )}
+                          </div>
                         </>
                       )}
                     </div>
@@ -1655,7 +1751,11 @@ export function KycPage() {
                           onClick={() => void handleTakeShotAndSubmit()}
                           className="h-[48px] w-full cursor-pointer rounded-[12px] bg-[#249AF3] text-[15px] font-medium text-[#FFFFFF] transition-colors hover:bg-[#1A8CE3] disabled:cursor-not-allowed disabled:opacity-60"
                         >
-                          {submitting ? "Submitting..." : "Take shot"}
+                          {submitting
+                            ? "Submitting..."
+                            : capturedPhotoUrl
+                              ? "Submit selfie"
+                              : "Take shot"}
                         </button>
                       )}
                     </div>
