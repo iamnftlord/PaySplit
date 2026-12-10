@@ -17,6 +17,7 @@ from app.api.routes.auth import router as auth_router
 from app.api.routes.beneficiaries import banks_router
 from app.api.routes.beneficiaries import router as beneficiaries_router
 from app.api.routes.kyc import router as kyc_router
+from app.api.routes.mock_resend import router as mock_resend_router
 from app.api.routes.mock_termii import router as mock_termii_router
 from app.api.routes.profile import router as profile_router
 from app.api.routes.reporting import (
@@ -153,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(notifications_router)
     application.include_router(admin_router)
     if not resolved_settings.is_production:
+        application.include_router(mock_resend_router)
         application.include_router(mock_termii_router)
 
     return application

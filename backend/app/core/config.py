@@ -19,8 +19,9 @@ load_dotenv(_BACKEND_DIR / ".env", override=True)
 _VALID_APP_ENVS = frozenset({"development", "test", "staging", "production"})
 _VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
 _VALID_PAYMENT_PROVIDERS = frozenset({"mock", "paystack"})
-_VALID_EMAIL_PROVIDERS = frozenset({"auto", "console", "smtp", "termii"})
+_VALID_EMAIL_PROVIDERS = frozenset({"auto", "console", "smtp", "termii", "resend"})
 _VALID_TERMII_MODES = frozenset({"mock", "live"})
+_VALID_RESEND_MODES = frozenset({"mock", "live"})
 _VALID_KYC_PROVIDERS = frozenset({"mock", "dojah"})
 _VALID_DOJAH_MODES = frozenset({"mock", "sandbox", "live"})
 _DEFAULT_DEV_JWT_SECRET = "dev-only-insecure-secret-change-me-32bytes"
@@ -98,6 +99,12 @@ class Settings:
     termii_email_configuration_id: str = "mock-email-config-id"
     termii_sender_id: str = "PaySplit"
     termii_timeout_seconds: int = 10
+    resend_mode: str = "mock"
+    resend_base_url: str = "https://api.resend.com"
+    resend_api_key: str | None = None
+    resend_from_email: str = "onboarding@resend.dev"
+    resend_from_name: str = "PaySplit"
+    resend_timeout_seconds: int = 10
     dojah_mode: str = "sandbox"
     dojah_base_url: str = "https://sandbox.dojah.io"
     dojah_app_id: str | None = None
@@ -144,6 +151,11 @@ class Settings:
                 f"TERMII_MODE must be one of {sorted(_VALID_TERMII_MODES)}, "
                 f"got {self.termii_mode!r}"
             )
+        if self.resend_mode not in _VALID_RESEND_MODES:
+            raise ValueError(
+                f"RESEND_MODE must be one of {sorted(_VALID_RESEND_MODES)}, "
+                f"got {self.resend_mode!r}"
+            )
         if self.smtp_use_tls and self.smtp_use_ssl:
             raise ValueError("SMTP_USE_TLS and SMTP_USE_SSL cannot both be true.")
         if self.smtp_port < 1 or self.smtp_port > 65535:
@@ -157,11 +169,21 @@ class Settings:
                 raise ValueError(
                     "TERMII_EMAIL_CONFIGURATION_ID is required when TERMII_MODE='live'."
                 )
+        if self.resend_mode == "live" and not self.resend_api_key:
+            raise ValueError("RESEND_API_KEY is required when RESEND_MODE='live'.")
+        if self.email_provider == "resend" and self.resend_mode == "live":
+            if not self.resend_from_email.strip():
+                raise ValueError(
+                    "RESEND_FROM_EMAIL is required when RESEND_MODE='live'."
+                )
         if self.is_production and self.resolved_email_provider == "console":
             raise ValueError("Console email sender cannot be used in production.")
         if self.is_production and self.resolved_email_provider == "termii":
             if self.termii_mode != "live":
                 raise ValueError("Mock Termii provider cannot be used in production.")
+        if self.is_production and self.resolved_email_provider == "resend":
+            if self.resend_mode != "live":
+                raise ValueError("Mock Resend provider cannot be used in production.")
         if self.kyc_provider not in _VALID_KYC_PROVIDERS:
             raise ValueError(
                 f"KYC_PROVIDER must be one of {sorted(_VALID_KYC_PROVIDERS)}, "
@@ -196,6 +218,8 @@ class Settings:
     @property
     def resolved_email_provider(self) -> str:
         if self.email_provider == "auto":
+            if self.resend_api_key:
+                return "resend"
             return "smtp" if self.smtp_host else "console"
         return self.email_provider
 
@@ -220,6 +244,9 @@ def get_settings() -> Settings:
     termii_sender_id = (
         os.getenv("TERMII_SENDER_ID", "PaySplit").strip() or "PaySplit"
     )
+    resend_api_key = _optional_str("RESEND_API_KEY")
+    default_resend_mode = "live" if resend_api_key else "mock"
+    resend_mode = os.getenv("RESEND_MODE", default_resend_mode).strip().lower()
     dojah_mode = os.getenv("DOJAH_MODE", "sandbox").strip().lower()
     default_dojah_url = (
         "https://api.dojah.io"
@@ -285,6 +312,17 @@ def get_settings() -> Settings:
         ).strip(),
         termii_sender_id=termii_sender_id,
         termii_timeout_seconds=_parse_positive_int("TERMII_TIMEOUT_SECONDS", 10),
+        resend_mode=resend_mode,
+        resend_base_url=os.getenv(
+            "RESEND_BASE_URL", "https://api.resend.com"
+        ).strip().rstrip("/"),
+        resend_api_key=resend_api_key,
+        resend_from_email=os.getenv(
+            "RESEND_FROM_EMAIL", "onboarding@resend.dev"
+        ).strip()
+        or "onboarding@resend.dev",
+        resend_from_name=os.getenv("RESEND_FROM_NAME", "PaySplit").strip() or "PaySplit",
+        resend_timeout_seconds=_parse_positive_int("RESEND_TIMEOUT_SECONDS", 10),
         dojah_mode=dojah_mode,
         dojah_base_url=os.getenv("DOJAH_BASE_URL", default_dojah_url)
         .strip()
