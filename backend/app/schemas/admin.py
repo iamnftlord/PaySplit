@@ -184,12 +184,21 @@ class AdminCustomerSummary(BaseModel):
     first_name: str
     last_name: str
     email: str
+    country: str | None = None
     email_verified: bool
     profile_completed: bool
     kyc_status: str
+    kyc_id_type: str | None = None
     is_verified: bool
     is_active: bool
     has_active_salary_account: bool
+    salary_account_bank_name: str | None = None
+    salary_account_number_masked: str | None = None
+    salary_account_currency: str = "NGN"
+    expected_salary_day: int | None = None
+    monthly_salary_baseline_kobo: int | None = None
+    formatted_monthly_salary_baseline: str | None = None
+    paid_this_month: bool = False
     payin_eligible: bool
     payin_ineligible_reason: str | None = None
     confirmed_salary_total_kobo: int
@@ -207,12 +216,30 @@ class AdminWalletSummary(BaseModel):
     id: uuid.UUID
     name: str
     category: str
+    accent_color: str | None = None
     currency: str
+    target_amount_kobo: int | None = None
+    formatted_target_amount: str | None = None
+    target_progress_pct: float | None = None
     available_balance_kobo: int
     formatted_available_balance: str
     linked_rule_name: str | None = None
     linked_rule_status: str | None = None
     created_at: datetime
+
+
+class AdminWalletActivityItem(BaseModel):
+    transaction_id: uuid.UUID
+    reference: str
+    wallet_id: uuid.UUID
+    wallet_name: str
+    category: str
+    transaction_type: str
+    direction: Literal["credit", "debit"]
+    status: str
+    amount_kobo: int
+    formatted_amount: str
+    occurred_at: datetime
 
 
 class AdminBeneficiarySummary(BaseModel):
@@ -282,13 +309,20 @@ class AdminCustomerDetailResponse(BaseModel):
     user: AdminCustomerSummary
     country: str | None = None
     phone_number: str | None = None
+    profile_photo_data_url: str | None = None
     kyc_id_type: str | None = None
     kyc_masked_id_number: str | None = None
+    kyc_provider: str | None = None
+    kyc_identity_status: str | None = None
+    kyc_liveness_status: str | None = None
+    kyc_identity_verified_at: datetime | None = None
+    kyc_liveness_submitted_at: datetime | None = None
     kyc_failure_reason: str | None = None
     kyc_approved_at: datetime | None = None
     salary_account: SalaryAccountRead | None = None
     salary_balance: SalaryAccountBalanceSummary | None = None
     wallets: list[AdminWalletSummary] = []
+    wallet_activity: list[AdminWalletActivityItem] = []
     beneficiaries: list[AdminBeneficiarySummary] = []
     split_rules: list[AdminSplitRuleSummary] = []
     salary_transactions: list[AdminSalaryTransactionSummary] = []

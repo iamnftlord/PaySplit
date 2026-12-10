@@ -61,12 +61,21 @@ export interface AdminCustomerSummary {
   first_name: string;
   last_name: string;
   email: string;
+  country?: string | null;
   email_verified: boolean;
   profile_completed: boolean;
   kyc_status: string;
+  kyc_id_type?: string | null;
   is_verified: boolean;
   is_active: boolean;
   has_active_salary_account: boolean;
+  salary_account_bank_name?: string | null;
+  salary_account_number_masked?: string | null;
+  salary_account_currency?: string;
+  expected_salary_day?: number | null;
+  monthly_salary_baseline_kobo?: number | null;
+  formatted_monthly_salary_baseline?: string | null;
+  paid_this_month?: boolean;
   payin_eligible: boolean;
   payin_ineligible_reason: string | null;
   confirmed_salary_total_kobo: number;
@@ -111,12 +120,30 @@ export interface AdminWalletSummary {
   id: string;
   name: string;
   category: string;
+  accent_color?: string | null;
   currency: string;
+  target_amount_kobo?: number | null;
+  formatted_target_amount?: string | null;
+  target_progress_pct?: number | null;
   available_balance_kobo: number;
   formatted_available_balance: string;
   linked_rule_name: string | null;
   linked_rule_status: string | null;
   created_at: string;
+}
+
+export interface AdminWalletActivityItem {
+  transaction_id: string;
+  reference: string;
+  wallet_id: string;
+  wallet_name: string;
+  category: string;
+  transaction_type: string;
+  direction: "credit" | "debit";
+  status: string;
+  amount_kobo: number;
+  formatted_amount: string;
+  occurred_at: string;
 }
 
 export interface AdminBeneficiarySummary {
@@ -184,13 +211,20 @@ export interface AdminCustomerDetailResponse {
   user: AdminCustomerSummary;
   country: string | null;
   phone_number: string | null;
+  profile_photo_data_url?: string | null;
   kyc_id_type: string | null;
   kyc_masked_id_number: string | null;
+  kyc_provider?: string | null;
+  kyc_identity_status?: string | null;
+  kyc_liveness_status?: string | null;
+  kyc_identity_verified_at?: string | null;
+  kyc_liveness_submitted_at?: string | null;
   kyc_failure_reason: string | null;
   kyc_approved_at: string | null;
   salary_account: AdminSalaryAccountRead | null;
   salary_balance: AdminSalaryAccountBalanceSummary | null;
   wallets: AdminWalletSummary[];
+  wallet_activity?: AdminWalletActivityItem[];
   beneficiaries: AdminBeneficiarySummary[];
   split_rules: AdminSplitRuleSummary[];
   salary_transactions: AdminSalaryTransactionSummary[];

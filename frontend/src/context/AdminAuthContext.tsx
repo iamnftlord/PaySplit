@@ -19,33 +19,48 @@ interface AdminAuthContextValue {
   token: string | null;
   admin: AdminPublic | null;
   initializing: boolean;
-  setAdminSession: (session: AdminLoginResponse) => void;
+  setAdminSession: (session: AdminLoginResponse, remember?: boolean) => void;
   updateAdmin: (admin: AdminPublic) => void;
   clearAdminSession: () => void;
 }
 
 const AdminAuthContext = createContext<AdminAuthContextValue | null>(null);
 
-export function AdminAuthProvider({ children }: { children: ReactNode }) {
-  const [token, setToken] = useState<string | null>(() =>
-    window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)
+function readStoredAdminToken(): string | null {
+  return (
+    window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) ||
+    window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY)
   );
+}
+
+export function AdminAuthProvider({ children }: { children: ReactNode }) {
+  const [token, setToken] = useState<string | null>(readStoredAdminToken);
   const [admin, setAdmin] = useState<AdminPublic | null>(null);
   const [initializing, setInitializing] = useState<boolean>(() =>
-    Boolean(window.localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY))
+    Boolean(readStoredAdminToken())
   );
 
   const clearAdminSession = useCallback(() => {
     window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+    window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
     setToken(null);
     setAdmin(null);
   }, []);
 
-  const setAdminSession = useCallback((session: AdminLoginResponse) => {
-    window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, session.access_token);
-    setToken(session.access_token);
-    setAdmin(session.admin);
-  }, []);
+  const setAdminSession = useCallback(
+    (session: AdminLoginResponse, remember = true) => {
+      if (remember) {
+        window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+        window.localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, session.access_token);
+      } else {
+        window.localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+        window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, session.access_token);
+      }
+      setToken(session.access_token);
+      setAdmin(session.admin);
+    },
+    []
+  );
 
   const updateAdmin = useCallback((nextAdmin: AdminPublic) => {
     setAdmin(nextAdmin);

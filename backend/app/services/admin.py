@@ -27,6 +27,7 @@ from app.models.admin import (
     AdminUser,
 )
 from app.models.beneficiary import Beneficiary
+from app.models.ledger import LedgerEntry, LedgerTransaction
 from app.models.salary import IncomingPayment, SalaryAccount
 from app.models.split_execution import SplitExecution, SplitExecutionItem
 from app.models.split_rule import SplitRule
@@ -51,6 +52,7 @@ from app.schemas.admin import (
     AdminSalaryTransactionListResponse,
     AdminSalaryTransactionSummary,
     AdminSplitRuleSummary,
+    AdminWalletActivityItem,
     AdminWalletSummary,
 )
 from app.schemas.salary import SalaryAccountBalanceSummary, SalaryAccountRead
@@ -447,27 +449,51 @@ def _evaluate_customer_eligibility(user: User) -> tuple[bool, bool, str | None]:
     return is_verified, True, None
 
 
+def _mask_account_last4(acct_num: str | None) -> str | None:
+    if not acct_num:
+        return None
+    cleaned = acct_num.strip()
+    if len(cleaned) <= 4:
+        return cleaned
+    return f"{'*' * (len(cleaned) - 4)}{cleaned[-4:]}"
+
+
 def _summarize_customer(
     user: User,
     *,
     confirmed_total_kobo: int,
+    paid_this_month: bool = False,
 ) -> AdminCustomerSummary:
     is_verified, payin_eligible, ineligible_reason = _evaluate_customer_eligibility(user)
     kyc_status = user.kyc_record.status if user.kyc_record is not None else "not_started"
-    has_active_acct = bool(
-        user.salary_account is not None and user.salary_account.status == "active"
-    )
+    kyc_id_type = user.kyc_record.id_type if user.kyc_record is not None else None
+    salary_acct = user.salary_account
+    has_active_acct = bool(salary_acct is not None and salary_acct.status == "active")
+    baseline = user.monthly_salary_baseline_kobo
     return AdminCustomerSummary(
         id=user.id,
         first_name=user.first_name,
         last_name=user.last_name,
         email=user.email,
+        country=user.country,
         email_verified=user.email_verified,
         profile_completed=user.profile_completed,
         kyc_status=kyc_status,
+        kyc_id_type=kyc_id_type,
         is_verified=is_verified,
         is_active=user.is_active,
         has_active_salary_account=has_active_acct,
+        salary_account_bank_name=salary_acct.bank_name if salary_acct else None,
+        salary_account_number_masked=(
+            _mask_account_last4(salary_acct.account_number) if salary_acct else None
+        ),
+        salary_account_currency=(salary_acct.currency if salary_acct else user.salary_currency) or "NGN",
+        expected_salary_day=user.expected_salary_day,
+        monthly_salary_baseline_kobo=baseline,
+        formatted_monthly_salary_baseline=(
+            format_kobo_as_ngn(baseline) if baseline is not None else None
+        ),
+        paid_this_month=paid_this_month,
         payin_eligible=payin_eligible,
         payin_ineligible_reason=ineligible_reason,
         confirmed_salary_total_kobo=confirmed_total_kobo,
@@ -573,8 +599,23 @@ def list_admin_users(
     ).all()
     confirmed_map = {uid: int(total) for uid, total in confirmed_totals_rows}
 
+    now = datetime.now(UTC)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    paid_this_month_ids = set(
+        db.scalars(
+            select(IncomingPayment.user_id).where(
+                IncomingPayment.status == "confirmed",
+                IncomingPayment.occurred_at >= month_start,
+            )
+        ).all()
+    )
+
     summaries = [
-        _summarize_customer(u, confirmed_total_kobo=confirmed_map.get(u.id, 0))
+        _summarize_customer(
+            u,
+            confirmed_total_kobo=confirmed_map.get(u.id, 0),
+            paid_this_month=u.id in paid_this_month_ids,
+        )
         for u in users
     ]
     total_count = len(summaries)
@@ -734,20 +775,65 @@ def get_admin_user_detail(
         r.beneficiary_id: r for r in split_rules if r.beneficiary_id and not r.is_deleted
     }
 
-    wallet_summaries = [
-        AdminWalletSummary(
-            id=w.id,
-            name=w.name,
-            category=w.category,
-            currency=w.currency,
-            available_balance_kobo=(bal_w := get_account_balance(db, w.ledger_account_id)).available_balance_kobo,
-            formatted_available_balance=format_kobo_as_ngn(bal_w.available_balance_kobo),
-            linked_rule_name=rule_by_wallet[w.id].name if w.id in rule_by_wallet else None,
-            linked_rule_status=rule_by_wallet[w.id].status if w.id in rule_by_wallet else None,
-            created_at=w.created_at,
+    wallet_summaries: list[AdminWalletSummary] = []
+    wallet_by_ledger_id: dict[uuid.UUID, Wallet] = {}
+    for w in wallets:
+        bal_w = get_account_balance(db, w.ledger_account_id)
+        wallet_by_ledger_id[w.ledger_account_id] = w
+        target_kobo = w.target_amount_kobo
+        progress_pct: float | None = None
+        if target_kobo is not None and target_kobo > 0:
+            raw_pct = (max(0, bal_w.available_balance_kobo) * 100) / target_kobo
+            progress_pct = round(min(100.0, raw_pct), 2)
+        wallet_summaries.append(
+            AdminWalletSummary(
+                id=w.id,
+                name=w.name,
+                category=w.category,
+                accent_color=w.accent_color,
+                currency=w.currency,
+                target_amount_kobo=target_kobo,
+                formatted_target_amount=(
+                    format_kobo_as_ngn(target_kobo) if target_kobo is not None else None
+                ),
+                target_progress_pct=progress_pct,
+                available_balance_kobo=bal_w.available_balance_kobo,
+                formatted_available_balance=format_kobo_as_ngn(bal_w.available_balance_kobo),
+                linked_rule_name=rule_by_wallet[w.id].name if w.id in rule_by_wallet else None,
+                linked_rule_status=rule_by_wallet[w.id].status if w.id in rule_by_wallet else None,
+                created_at=w.created_at,
+            )
         )
-        for w in wallets
-    ]
+
+    wallet_activity_items: list[AdminWalletActivityItem] = []
+    if wallet_by_ledger_id:
+        entry_rows = db.execute(
+            select(LedgerEntry, LedgerTransaction)
+            .join(LedgerTransaction, LedgerEntry.transaction_id == LedgerTransaction.id)
+            .where(LedgerEntry.account_id.in_(list(wallet_by_ledger_id.keys())))
+            .order_by(LedgerTransaction.created_at.desc(), LedgerEntry.created_at.desc())
+            .limit(100)
+        ).all()
+        for entry, ltx in entry_rows:
+            w_obj = wallet_by_ledger_id.get(entry.account_id)
+            if w_obj is None:
+                continue
+            direction_val = entry.direction if entry.direction in {"credit", "debit"} else "credit"
+            wallet_activity_items.append(
+                AdminWalletActivityItem(
+                    transaction_id=ltx.id,
+                    reference=ltx.reference,
+                    wallet_id=w_obj.id,
+                    wallet_name=w_obj.name,
+                    category=w_obj.category,
+                    transaction_type=ltx.transaction_type,
+                    direction=direction_val,  # type: ignore[arg-type]
+                    status=ltx.status,
+                    amount_kobo=entry.amount_kobo,
+                    formatted_amount=format_kobo_as_ngn(entry.amount_kobo),
+                    occurred_at=ltx.settled_at or ltx.created_at,
+                )
+            )
 
     beneficiary_summaries = [
         AdminBeneficiarySummary(
@@ -809,8 +895,14 @@ def get_admin_user_detail(
         user=user_summary,
         country=user.country,
         phone_number=user.phone_number,
+        profile_photo_data_url=user.profile_photo_data_url,
         kyc_id_type=kyc_res.id_type,
         kyc_masked_id_number=kyc_res.masked_identifier,
+        kyc_provider=kyc_res.provider,
+        kyc_identity_status=kyc_res.identity_status,
+        kyc_liveness_status=kyc_res.liveness_status,
+        kyc_identity_verified_at=kyc_res.identity_verified_at,
+        kyc_liveness_submitted_at=kyc_res.liveness_submitted_at,
         kyc_failure_reason=kyc_res.failure_reason,
         kyc_approved_at=kyc_res.approved_at,
         salary_account=SalaryAccountRead.model_validate(salary_account)
@@ -818,6 +910,7 @@ def get_admin_user_detail(
         else None,
         salary_balance=salary_balance,
         wallets=wallet_summaries,
+        wallet_activity=wallet_activity_items,
         beneficiaries=beneficiary_summaries,
         split_rules=rule_summaries,
         salary_transactions=_build_platform_tx_summaries(db, payments),
