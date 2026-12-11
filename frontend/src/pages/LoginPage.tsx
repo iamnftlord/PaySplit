@@ -46,7 +46,12 @@ export function LoginPage() {
       setSession(session);
 
       if (!session.user.email_verified) {
-        navigate("/verify-email", {
+        try {
+          window.sessionStorage.setItem("paysplit_verify_email", session.user.email);
+        } catch {
+          // Ignore storage errors.
+        }
+        navigate(`/verify-email?email=${encodeURIComponent(session.user.email)}`, {
           state: {
             email: session.user.email,
             notice: "Please verify your email address before continuing onboarding.",

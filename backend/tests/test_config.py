@@ -72,26 +72,3 @@ def test_settings_rejects_mock_payment_provider_in_production() -> None:
     kwargs["smtp_host"] = "smtp.example.com"
     with pytest.raises(ValueError, match="Mock payment provider cannot be used in production"):
         Settings(**kwargs)
-
-
-def test_settings_resend_validation() -> None:
-    kwargs = _base_kwargs()
-    kwargs["email_provider"] = "resend"
-    kwargs["resend_mode"] = "live"
-    with pytest.raises(ValueError, match="RESEND_API_KEY"):
-        Settings(**kwargs)
-
-    prod_kwargs = _base_kwargs()
-    prod_kwargs["app_env"] = "production"
-    prod_kwargs["jwt_secret_key"] = "a" * 32
-    prod_kwargs["payment_provider"] = "paystack"
-    prod_kwargs["paystack_secret_key"] = "sk_live_prod_secret"
-    prod_kwargs["email_provider"] = "resend"
-    prod_kwargs["resend_mode"] = "mock"
-    with pytest.raises(ValueError, match="Mock Resend provider cannot be used in production"):
-        Settings(**prod_kwargs)
-
-    prod_kwargs["resend_mode"] = "live"
-    prod_kwargs["resend_api_key"] = "re_live_example_key"
-    prod_settings = Settings(**prod_kwargs)
-    assert prod_settings.resolved_email_provider == "resend"

@@ -333,10 +333,27 @@ class MockTermiiProvider(TermiiProvider):
                 msisdn=session.msisdn,
             )
 
-    def get_outbox(self, limit: int = 20) -> list[MockTermiiOutboxEntry]:
+    def get_outbox(
+        self,
+        limit: int = 20,
+        *,
+        recipient: str | None = None,
+        channel: Literal["email", "sms", "whatsapp"] | None = None,
+    ) -> list[MockTermiiOutboxEntry]:
         """Return the most recent mock Termii dispatches (newest first)."""
+        normalized_recipient = recipient.strip().lower() if recipient else None
         with self._lock:
-            return list(reversed(self._outbox[-limit:]))
+            entries = reversed(self._outbox)
+            results: list[MockTermiiOutboxEntry] = []
+            for entry in entries:
+                if normalized_recipient and entry.recipient.lower() != normalized_recipient:
+                    continue
+                if channel and entry.channel != channel:
+                    continue
+                results.append(entry)
+                if len(results) >= limit:
+                    break
+            return results
 
     def clear(self) -> None:
         """Reset stored mock pins and outbox entries (for testing)."""

@@ -188,6 +188,8 @@ def mock_verify_sms_otp(
 )
 def list_mock_outbox(
     limit: int = Query(default=20, ge=1, le=100),
+    recipient: str | None = Query(default=None),
+    channel: Literal["email", "sms", "whatsapp"] | None = Query(default=None),
 ) -> list[MockOutboxItem]:
     """Inspect recent mock Termii OTP dispatches in local development."""
     provider = _require_mock_termii()
@@ -200,5 +202,7 @@ def list_mock_outbox(
             message=entry.message,
             created_at=entry.created_at,
         )
-        for entry in provider.get_outbox(limit=limit)
+        for entry in provider.get_outbox(
+            limit=limit, recipient=recipient, channel=channel
+        )
     ]

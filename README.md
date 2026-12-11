@@ -8,7 +8,7 @@ PaySplit is an automated salary routing and money-management web application bui
 
 - **Backend:** Python 3.12+, FastAPI, SQLAlchemy 2, Alembic, PostgreSQL, `httpx`, PyJWT, Argon2 (`pwdlib`)
 - **Frontend:** React 19, TypeScript, React Router v7, Vite 6, Tailwind CSS v4
-- **Payment & Identity Integrations:** Paystack (`PaymentProvider`), Dojah BVN/NIN & ML Liveness (`KycProvider`), Resend / SMTP / Termii (`EmailSender`), plus deterministic offline mock/sandbox providers for local development
+- **Payment & Identity Integrations:** Paystack (`PaymentProvider`), Dojah BVN/NIN & ML Liveness (`KycProvider`), Termii / SMTP (`EmailSender`), plus deterministic offline mock/sandbox providers for local development
 
 ---
 
@@ -62,7 +62,7 @@ Each layer of PaySplit was chosen to balance financial correctness (integer acco
 - **PostgreSQL**: Chosen over lightweight file DBs (like SQLite in runtime) because financial ledgers require true concurrency control (`SELECT ... FOR UPDATE`), `CHECK` constraints, and strict transactional rollback guarantees.
 - **Paystack (API + Test Mode `sk_test_` / `pk_test_`)**: Chosen as the payment gateway for Nigeria Naira infrastructure—providing bank lists, NUBAN account resolution (`/bank/resolve`), Dedicated Virtual Accounts, Standard Checkout deposits, outbound transfers, and `HMAC-SHA512` (`X-Paystack-Signature`) webhooks. Paired with a local `MockProvider` so development and automated suites work offline.
 - **Dojah (Sandbox `https://sandbox.dojah.io` + `MockDojahKycProvider`)**: Chosen for Nigeria-native KYC (BVN & NIN lookup plus ML biometric liveness via `/api/v1/ml/liveness`) with sandbox test identities (`22222222222` / `70123456789`) and dual mock/sandbox switching via `DOJAH_MODE`.
-- **Resend / SMTP / Console (`EmailSender`)**: Abstracted so email verification codes, admin password resets, and payout alerts run zero-config in local development (`RESEND_MODE=mock` / `console`) and swap cleanly to live Resend (`https://api.resend.com/emails` with `RESEND_API_KEY`) or `smtp` in production.
+- **Termii / SMTP / Console (`EmailSender`)**: Abstracted so email verification and payout alerts run zero-config in local development (`console` / Termii `mock`) and swap cleanly to `smtp` or live Termii in production.
 
 ---
 
@@ -93,9 +93,8 @@ Key settings in `.env`:
   - Set `PAYMENT_PROVIDER=mock` for offline simulation, **or** set `PAYMENT_PROVIDER=paystack` with your Paystack keys (`PAYSTACK_SECRET_KEY`, `PAYSTACK_PUBLIC_KEY`, `PAYSTACK_PREFERRED_BANK`).
 - **KYC (`mock` or `dojah`):**
   - Set `KYC_PROVIDER=dojah` and `DOJAH_MODE=mock` for local simulation (sandbox test BVN `22222222222`, NIN `70123456789`), **or** set `DOJAH_MODE=sandbox` / `live` with `DOJAH_APP_ID` and `DOJAH_SECRET_KEY`.
-- **Email (`auto`, `console`, `smtp`, `resend`, or `termii`):**
-  - `EMAIL_PROVIDER=resend` + `RESEND_MODE=mock` captures verification OTP codes and transactional emails locally (inspect via backend logs or `GET /mock/resend/outbox`), or set `RESEND_MODE=live`, `RESEND_API_KEY=re_...`, and a verified `RESEND_FROM_EMAIL` for live Resend delivery.
-  - `EMAIL_PROVIDER=auto` selects Resend when `RESEND_API_KEY` is configured, SMTP when `SMTP_HOST` is configured, or console logging in development.
+- **Email (`auto`, `console`, `smtp`, or `termii`):**
+  - `EMAIL_PROVIDER=auto` uses SMTP when `SMTP_HOST` is configured, or logs verification codes to the console in development.
 
 ### 2. Backend Setup
 

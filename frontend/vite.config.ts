@@ -224,6 +224,7 @@ export default defineConfig({
       "/settings": createApiProxy(true),
       "/notifications": createApiProxy(true),
       "/webhooks": createApiProxy(),
+      "/mock": createApiProxy(),
     },
   },
 });

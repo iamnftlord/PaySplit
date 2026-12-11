@@ -13,12 +13,10 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.main import app
 from app.models.user import User
-from app.providers.resend import MockResendProvider
 from app.services.email import (
     ConsoleEmailSender,
     EmailDeliveryError,
     EmailSender,
-    ResendEmailSender,
     SMTPEmailSender,
     get_email_sender,
 )
@@ -56,7 +54,7 @@ def _settings(**overrides) -> Settings:
     return Settings(**kwargs)
 
 
-def test_get_email_sender_selects_console_smtp_or_resend() -> None:
+def test_get_email_sender_selects_console_or_smtp() -> None:
     console_sender = get_email_sender(_settings(email_provider="auto", smtp_host=None))
     assert isinstance(console_sender, ConsoleEmailSender)
 
@@ -64,21 +62,6 @@ def test_get_email_sender_selects_console_smtp_or_resend() -> None:
         _settings(email_provider="auto", smtp_host="smtp.example.com")
     )
     assert isinstance(smtp_sender, SMTPEmailSender)
-
-    resend_auto_sender = get_email_sender(
-        _settings(
-            email_provider="auto",
-            resend_mode="live",
-            resend_api_key="re_auto_key",
-        )
-    )
-    assert isinstance(resend_auto_sender, ResendEmailSender)
-
-    resend_mock_sender = get_email_sender(
-        _settings(email_provider="resend", resend_mode="mock")
-    )
-    assert isinstance(resend_mock_sender, ResendEmailSender)
-    assert isinstance(resend_mock_sender._provider, MockResendProvider)
 
 
 def test_smtp_config_validation_rejects_invalid_combinations() -> None:

@@ -177,7 +177,22 @@ def test_mock_termii_http_endpoints_and_register_end_to_end(
     )
     assert reg_res.status_code == 202
 
-    outbox_res = client.get("/mock/termii/outbox")
+    # Add another recipient to verify outbox recipient/channel filtering returns only the target user's code.
+    client.post(
+        "/auth/register",
+        json={
+            "first_name": "Grace",
+            "last_name": "Hopper",
+            "email": "grace@example.com",
+            "password": "StrongPass!123",
+            "confirm_password": "StrongPass!123",
+        },
+    )
+
+    outbox_res = client.get(
+        "/mock/termii/outbox",
+        params={"recipient": "TERMII-USER@example.com", "channel": "email"},
+    )
     assert outbox_res.status_code == 200
     items = outbox_res.json()
     assert len(items) == 1

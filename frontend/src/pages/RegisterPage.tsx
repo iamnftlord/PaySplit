@@ -73,7 +73,12 @@ export function RegisterPage() {
         password,
         confirm_password: confirmPassword,
       });
-      navigate("/verify-email", {
+      try {
+        window.sessionStorage.setItem("paysplit_verify_email", normalizedEmail);
+      } catch {
+        // Ignore storage errors in restricted environments.
+      }
+      navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`, {
         state: {
           email: normalizedEmail,
           notice: response.message,

@@ -80,3 +80,49 @@ export function fetchCurrentUser(
 ): Promise<UserPublic> {
   return apiRequest<UserPublic>("/auth/me", { token, signal });
 }
+
+export interface MockTermiiOutboxItem {
+  channel: "email" | "sms" | "whatsapp";
+  recipient: string;
+  code: string;
+  reference_id: string;
+  message: string;
+  created_at: string;
+}
+
+export interface MockTermiiEmailCode {
+  recipient: string;
+  code: string;
+}
+
+export async function fetchMockTermiiEmailCode(
+  email?: string,
+  signal?: AbortSignal
+): Promise<MockTermiiEmailCode | null> {
+  const normalized = email?.trim().toLowerCase() ?? "";
+  const params = new URLSearchParams({
+    channel: "email",
+    limit: "1",
+  });
+  if (normalized) {
+    params.set("recipient", normalized);
+  }
+
+  try {
+    const items = await apiRequest<MockTermiiOutboxItem[]>(
+      `/mock/termii/outbox?${params.toString()}`,
+      { signal }
+    );
+    const first = items[0];
+    const code = first?.code?.trim();
+    if (!code || !/^\d{6}$/.test(code)) {
+      return null;
+    }
+    return {
+      recipient: first.recipient.trim().toLowerCase(),
+      code,
+    };
+  } catch {
+    return null;
+  }
+}

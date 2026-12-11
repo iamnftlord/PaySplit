@@ -7,7 +7,12 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { resendVerification, verifyEmail } from "../api/auth";
+import {
+  fetchMockTermiiEmailCode,
+  resendVerification,
+  verifyEmail,
+  type MockTermiiEmailCode,
+} from "../api/auth";
 import { ApiError } from "../api/client";
 import { AuthModalLayout } from "../components/AuthModalLayout";
 import { useAuth } from "../context/AuthContext";
@@ -26,19 +31,59 @@ export function VerifyEmailPage() {
   const [searchParams] = useSearchParams();
   const state = (location.state as VerifyLocationState | null) ?? null;
 
-  const prefilledEmail = (state?.email ?? searchParams.get("email") ?? "")
+  const storedEmail = (() => {
+    try {
+      return window.sessionStorage.getItem("paysplit_verify_email") ?? "";
+    } catch {
+      return "";
+    }
+  })();
+
+  const prefilledEmail = (
+    state?.email ??
+    searchParams.get("email") ??
+    storedEmail
+  )
     .trim()
     .toLowerCase();
 
   const [email, setEmail] = useState(prefilledEmail);
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(""));
-  const [notice, setNotice] = useState<string | null>(null);
+  const [termiiOtp, setTermiiOtp] = useState<MockTermiiEmailCode | null>(null);
+  const [notice, setNotice] = useState<string | null>(state?.notice ?? null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [resending, setResending] = useState(false);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
 
   const inputRefs = useRef<Array<HTMLInputElement | null>>([]);
+
+  useEffect(() => {
+    const normalized = email.trim().toLowerCase();
+    const isCompleteEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+    if (normalized && !isCompleteEmail) {
+      setTermiiOtp(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const delayMs = !normalized || normalized === prefilledEmail ? 0 : 250;
+    const timer = window.setTimeout(() => {
+      void fetchMockTermiiEmailCode(
+        isCompleteEmail ? normalized : undefined,
+        controller.signal
+      ).then((found) => {
+        if (!controller.signal.aborted) {
+          setTermiiOtp(found);
+        }
+      });
+    }, delayMs);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [email, prefilledEmail]);
 
   useEffect(() => {
     if (cooldownSeconds <= 0) return;
@@ -149,6 +194,11 @@ export function VerifyEmailPage() {
         email: normalizedEmail,
         code,
       });
+      try {
+        window.sessionStorage.removeItem("paysplit_verify_email");
+      } catch {
+        // Ignore storage errors.
+      }
       setSession(result);
       navigate("/welcome", { replace: true });
     } catch (err) {
@@ -172,6 +222,10 @@ export function VerifyEmailPage() {
       const result = await resendVerification(normalizedEmail);
       setNotice(result.message);
       setCooldownSeconds(60);
+      const freshOtp = await fetchMockTermiiEmailCode(normalizedEmail);
+      if (freshOtp) {
+        setTermiiOtp(freshOtp);
+      }
     } catch (err) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -198,6 +252,36 @@ export function VerifyEmailPage() {
           role="status"
         >
           {notice}
+        </div>
+      )}
+
+      {termiiOtp && (
+        <div
+          className="mt-4 flex flex-wrap items-center justify-between gap-2.5 rounded-[12px] border border-[#7DD3FC] bg-[#E0F2FE] px-3.5 py-2.5 text-[13px] text-[#0C4A6E] sm:mt-5"
+          role="status"
+          data-testid="termii-otp-banner"
+        >
+          <div className="min-w-0">
+            <span className="block text-[12px] font-medium text-[#0369A1]">
+              Termii OTP{!email.trim() ? ` (${termiiOtp.recipient})` : ""}:
+            </span>
+            <strong className="font-mono text-[17px] font-semibold tracking-[0.22em] text-[#0C4A6E]">
+              {termiiOtp.code}
+            </strong>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (!email.trim()) {
+                setEmail(termiiOtp.recipient);
+              }
+              setDigits(termiiOtp.code.slice(0, CODE_LENGTH).split(""));
+              inputRefs.current[CODE_LENGTH - 1]?.focus();
+            }}
+            className="shrink-0 cursor-pointer rounded-[8px] border border-[#0284C7] bg-[#FFFFFF] px-3 py-1.5 text-[12px] font-semibold text-[#0369A1] hover:bg-[#F0F9FF] transition-colors"
+          >
+            Fill code
+          </button>
         </div>
       )}
 
