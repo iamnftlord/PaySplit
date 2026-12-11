@@ -173,29 +173,7 @@ def _cached_kyc_provider(
                 app_env,
             )
             return MockDojahKycProvider(liveness_threshold=dojah_liveness_threshold)
-        settings = get_settings(
-            app_env=app_env,
-            app_name="PaySplit",
-            log_level="INFO",
-            database_url="postgresql+psycopg2://localhost/unused",
-            jwt_secret_key="unused-key-for-provider-instantiation-32b",
-            jwt_algorithm="HS256",
-            access_token_expire_minutes=60,
-            email_verification_expire_minutes=15,
-            resend_verification_cooldown_seconds=60,
-            resend_verification_max_per_hour=5,
-            payment_provider="mock",
-            kyc_provider=kyc_provider,
-            mock_webhook_secret=None,
-            cors_origins=("http://localhost:5173",),
-            feature_wallet_to_salary_transfer=False,
-            dojah_mode=dojah_mode,
-            dojah_base_url=dojah_base_url,
-            dojah_app_id=dojah_app_id,
-            dojah_secret_key=dojah_secret_key,
-            dojah_timeout_seconds=dojah_timeout_seconds,
-            dojah_liveness_threshold=dojah_liveness_threshold,
-        )
+        settings = get_settings()
         return LiveDojahKycProvider(settings)
     raise ValueError(f"Unsupported KYC provider: {kyc_provider}")
 
