@@ -282,6 +282,6 @@ def get_email_sender(
         return TermiiEmailSender(settings, get_termii_provider(settings))
     if provider_choice == "smtp":
         return SMTPEmailSender(settings)
-    if settings.is_production:
+    if settings.is_production and not settings.resolved_mock_otp_preview:
         raise RuntimeError("ConsoleEmailSender cannot be used in production.")
     return ConsoleEmailSender()

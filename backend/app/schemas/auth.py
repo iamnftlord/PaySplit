@@ -118,9 +118,10 @@ class UserPublic(BaseModel):
 
 
 class MessageResponse(BaseModel):
-    """Generic status message response."""
+    """Generic status message response (with optional mock OTP in test mode)."""
 
     message: str
+    dev_verification_code: str | None = None
 
 
 class LoginResponse(BaseModel):

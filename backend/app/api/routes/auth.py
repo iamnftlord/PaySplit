@@ -36,6 +36,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 @router.post(
     "/register",
     response_model=MessageResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_202_ACCEPTED,
 )
 def register(
@@ -46,7 +47,7 @@ def register(
 ) -> MessageResponse:
     """Register a new account without revealing duplicate email existence."""
     try:
-        message = register_user(
+        message, dev_code = register_user(
             db,
             payload=payload,
             settings=settings,
@@ -57,7 +58,7 @@ def register(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=str(exc),
         ) from exc
-    return MessageResponse(message=message)
+    return MessageResponse(message=message, dev_verification_code=dev_code)
 
 
 @router.post(
@@ -95,6 +96,7 @@ def verify_email(
 @router.post(
     "/resend-verification",
     response_model=MessageResponse,
+    response_model_exclude_none=True,
     status_code=status.HTTP_200_OK,
 )
 def resend_verification(
@@ -106,7 +108,7 @@ def resend_verification(
 ) -> MessageResponse:
     """Resend an email verification code subject to rate limits."""
     try:
-        message = resend_verification_code(
+        message, dev_code = resend_verification_code(
             db,
             email=payload.email,
             settings=settings,
@@ -125,7 +127,7 @@ def resend_verification(
             detail=str(exc),
         ) from exc
 
-    return MessageResponse(message=message)
+    return MessageResponse(message=message, dev_verification_code=dev_code)
 
 
 @router.post(

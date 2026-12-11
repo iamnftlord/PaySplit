@@ -5,9 +5,10 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 
+from app.core.config import Settings, get_settings
 from app.providers.exceptions import ProviderValidationError
 from app.providers.termii import (
     MockTermiiProvider,
@@ -77,8 +78,15 @@ class MockOutboxItem(BaseModel):
     created_at: datetime
 
 
-def _require_mock_termii() -> MockTermiiProvider:
-    provider = get_termii_provider()
+def _require_mock_termii(
+    settings: Settings = Depends(get_settings),
+) -> MockTermiiProvider:
+    if settings.is_production and not settings.mock_otp_preview_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Mock Termii endpoints are disabled in production.",
+        )
+    provider = get_termii_provider(settings)
     if not isinstance(provider, MockTermiiProvider):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -94,9 +102,9 @@ def _require_mock_termii() -> MockTermiiProvider:
 )
 def mock_send_email_otp(
     payload: TermiiEmailOtpPayload,
+    provider: MockTermiiProvider = Depends(_require_mock_termii),
 ) -> TermiiEmailOtpApiResponse:
     """Mock mirror of Termii's POST /api/email/otp/send endpoint."""
-    provider = _require_mock_termii()
     try:
         result = provider.send_email_otp(
             TermiiEmailOtpRequest(
@@ -124,9 +132,9 @@ def mock_send_email_otp(
 )
 def mock_send_sms_otp(
     payload: TermiiSmsOtpSendPayload,
+    provider: MockTermiiProvider = Depends(_require_mock_termii),
 ) -> TermiiSmsOtpSendApiResponse:
     """Mock mirror of Termii's POST /api/sms/otp/send endpoint."""
-    provider = _require_mock_termii()
     try:
         result = provider.send_token(
             TermiiSmsOtpSendRequest(
@@ -161,9 +169,9 @@ def mock_send_sms_otp(
 )
 def mock_verify_sms_otp(
     payload: TermiiSmsOtpVerifyPayload,
+    provider: MockTermiiProvider = Depends(_require_mock_termii),
 ) -> TermiiSmsOtpVerifyApiResponse:
     """Mock mirror of Termii's POST /api/sms/otp/verify endpoint."""
-    provider = _require_mock_termii()
     try:
         result = provider.verify_token(
             TermiiSmsOtpVerifyRequest(pin_id=payload.pin_id, pin=payload.pin)
@@ -190,9 +198,9 @@ def list_mock_outbox(
     limit: int = Query(default=20, ge=1, le=100),
     recipient: str | None = Query(default=None),
     channel: Literal["email", "sms", "whatsapp"] | None = Query(default=None),
+    provider: MockTermiiProvider = Depends(_require_mock_termii),
 ) -> list[MockOutboxItem]:
-    """Inspect recent mock Termii OTP dispatches in local development."""
-    provider = _require_mock_termii()
+    """Inspect recent mock Termii OTP dispatches in local development or mock testing."""
     return [
         MockOutboxItem(
             channel=entry.channel,

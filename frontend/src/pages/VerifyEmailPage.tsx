@@ -8,8 +8,12 @@ import {
 } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  clearPendingVerificationState,
   fetchMockTermiiEmailCode,
+  loadPendingMockOtp,
+  loadPendingVerifyEmail,
   resendVerification,
+  savePendingMockOtp,
   verifyEmail,
   type MockTermiiEmailCode,
 } from "../api/auth";
@@ -20,6 +24,7 @@ import { useAuth } from "../context/AuthContext";
 interface VerifyLocationState {
   email?: string;
   notice?: string;
+  devVerificationCode?: string | null;
 }
 
 const CODE_LENGTH = 6;
@@ -31,13 +36,7 @@ export function VerifyEmailPage() {
   const [searchParams] = useSearchParams();
   const state = (location.state as VerifyLocationState | null) ?? null;
 
-  const storedEmail = (() => {
-    try {
-      return window.sessionStorage.getItem("paysplit_verify_email") ?? "";
-    } catch {
-      return "";
-    }
-  })();
+  const storedEmail = loadPendingVerifyEmail();
 
   const prefilledEmail = (
     state?.email ??
@@ -47,9 +46,17 @@ export function VerifyEmailPage() {
     .trim()
     .toLowerCase();
 
+  const initialOtp: MockTermiiEmailCode | null = (() => {
+    const stateCode = state?.devVerificationCode?.trim() ?? "";
+    if (prefilledEmail && /^\d{6}$/.test(stateCode)) {
+      return { recipient: prefilledEmail, code: stateCode };
+    }
+    return loadPendingMockOtp(prefilledEmail || undefined);
+  })();
+
   const [email, setEmail] = useState(prefilledEmail);
   const [digits, setDigits] = useState<string[]>(Array(CODE_LENGTH).fill(""));
-  const [termiiOtp, setTermiiOtp] = useState<MockTermiiEmailCode | null>(null);
+  const [termiiOtp, setTermiiOtp] = useState<MockTermiiEmailCode | null>(initialOtp);
   const [notice, setNotice] = useState<string | null>(state?.notice ?? null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -73,9 +80,14 @@ export function VerifyEmailPage() {
         isCompleteEmail ? normalized : undefined,
         controller.signal
       ).then((found) => {
-        if (!controller.signal.aborted) {
+        if (controller.signal.aborted) return;
+        if (found) {
+          savePendingMockOtp(found.recipient, found.code);
           setTermiiOtp(found);
+          return;
         }
+        const cached = loadPendingMockOtp(isCompleteEmail ? normalized : undefined);
+        setTermiiOtp(cached);
       });
     }, delayMs);
 
@@ -194,11 +206,7 @@ export function VerifyEmailPage() {
         email: normalizedEmail,
         code,
       });
-      try {
-        window.sessionStorage.removeItem("paysplit_verify_email");
-      } catch {
-        // Ignore storage errors.
-      }
+      clearPendingVerificationState();
       setSession(result);
       navigate("/welcome", { replace: true });
     } catch (err) {
@@ -222,9 +230,16 @@ export function VerifyEmailPage() {
       const result = await resendVerification(normalizedEmail);
       setNotice(result.message);
       setCooldownSeconds(60);
-      const freshOtp = await fetchMockTermiiEmailCode(normalizedEmail);
-      if (freshOtp) {
-        setTermiiOtp(freshOtp);
+      const directCode = result.dev_verification_code?.trim();
+      if (directCode && /^\d{6}$/.test(directCode)) {
+        savePendingMockOtp(normalizedEmail, directCode);
+        setTermiiOtp({ recipient: normalizedEmail, code: directCode });
+      } else {
+        const freshOtp = await fetchMockTermiiEmailCode(normalizedEmail);
+        if (freshOtp) {
+          savePendingMockOtp(freshOtp.recipient, freshOtp.code);
+          setTermiiOtp(freshOtp);
+        }
       }
     } catch (err) {
       if (err instanceof ApiError) {

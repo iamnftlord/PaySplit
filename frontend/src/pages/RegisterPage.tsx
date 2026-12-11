@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { registerUser } from "../api/auth";
+import { registerUser, savePendingMockOtp, savePendingVerifyEmail } from "../api/auth";
 import { ApiError } from "../api/client";
 import { AuthModalLayout } from "../components/AuthModalLayout";
 import { EyeIcon } from "../components/EyeIcon";
@@ -73,15 +73,13 @@ export function RegisterPage() {
         password,
         confirm_password: confirmPassword,
       });
-      try {
-        window.sessionStorage.setItem("paysplit_verify_email", normalizedEmail);
-      } catch {
-        // Ignore storage errors in restricted environments.
-      }
+      savePendingVerifyEmail(normalizedEmail);
+      savePendingMockOtp(normalizedEmail, response.dev_verification_code);
       navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`, {
         state: {
           email: normalizedEmail,
           notice: response.message,
+          devVerificationCode: response.dev_verification_code ?? null,
         },
       });
     } catch (err) {

@@ -33,6 +33,7 @@ export interface LoginPayload {
 
 export interface MessageResponse {
   message: string;
+  dev_verification_code?: string | null;
 }
 
 export interface LoginResponse {
@@ -90,9 +91,72 @@ export interface MockTermiiOutboxItem {
   created_at: string;
 }
 
+const PENDING_VERIFY_EMAIL_KEY = "paysplit_verify_email";
+const PENDING_VERIFY_OTP_KEY = "paysplit_verify_mock_otp";
+
 export interface MockTermiiEmailCode {
   recipient: string;
   code: string;
+}
+
+export function savePendingVerifyEmail(email: string): void {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return;
+  try {
+    window.sessionStorage.setItem(PENDING_VERIFY_EMAIL_KEY, normalized);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+export function loadPendingVerifyEmail(): string {
+  try {
+    return (window.sessionStorage.getItem(PENDING_VERIFY_EMAIL_KEY) ?? "").trim().toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export function savePendingMockOtp(email: string, code: string | null | undefined): void {
+  const normalized = email.trim().toLowerCase();
+  const cleaned = code?.trim() ?? "";
+  try {
+    if (!normalized || !/^\d{6}$/.test(cleaned)) {
+      window.sessionStorage.removeItem(PENDING_VERIFY_OTP_KEY);
+      return;
+    }
+    window.sessionStorage.setItem(
+      PENDING_VERIFY_OTP_KEY,
+      JSON.stringify({ email: normalized, code: cleaned })
+    );
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
+}
+
+export function loadPendingMockOtp(email?: string): MockTermiiEmailCode | null {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_VERIFY_OTP_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { email?: unknown; code?: unknown };
+    const storedEmail = typeof parsed.email === "string" ? parsed.email.trim().toLowerCase() : "";
+    const storedCode = typeof parsed.code === "string" ? parsed.code.trim() : "";
+    if (!storedEmail || !/^\d{6}$/.test(storedCode)) return null;
+    const requested = email?.trim().toLowerCase() ?? "";
+    if (requested && requested !== storedEmail) return null;
+    return { recipient: storedEmail, code: storedCode };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingVerificationState(): void {
+  try {
+    window.sessionStorage.removeItem(PENDING_VERIFY_EMAIL_KEY);
+    window.sessionStorage.removeItem(PENDING_VERIFY_OTP_KEY);
+  } catch {
+    // Ignore storage errors in restricted environments.
+  }
 }
 
 export async function fetchMockTermiiEmailCode(

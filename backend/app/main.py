@@ -71,6 +71,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved_settings.cors_origins),
+        allow_origin_regex=resolved_settings.cors_origin_regex,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type", "X-Request-ID", "Idempotency-Key"],
@@ -152,7 +153,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(settings_router)
     application.include_router(notifications_router)
     application.include_router(admin_router)
-    if not resolved_settings.is_production:
+    if not resolved_settings.is_production or resolved_settings.mock_otp_preview_active:
         application.include_router(mock_termii_router)
 
     return application

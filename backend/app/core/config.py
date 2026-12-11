@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -82,6 +83,8 @@ class Settings:
     mock_webhook_secret: str | None
     cors_origins: tuple[str, ...]
     feature_wallet_to_salary_transfer: bool
+    feature_mock_otp_preview: bool | None = None
+    cors_origin_regex: str | None = None
     email_provider: str = "auto"
     smtp_host: str | None = None
     smtp_port: int = 587
@@ -134,6 +137,13 @@ class Settings:
             raise ValueError(
                 "CORS_ORIGINS cannot contain '*' when credentialed requests are enabled."
             )
+        if self.cors_origin_regex:
+            try:
+                re.compile(self.cors_origin_regex)
+            except re.error as exc:
+                raise ValueError(
+                    f"CORS_ORIGIN_REGEX is not a valid regex: {exc}"
+                ) from exc
         if self.email_provider not in _VALID_EMAIL_PROVIDERS:
             raise ValueError(
                 f"EMAIL_PROVIDER must be one of {sorted(_VALID_EMAIL_PROVIDERS)}, "
@@ -157,10 +167,14 @@ class Settings:
                 raise ValueError(
                     "TERMII_EMAIL_CONFIGURATION_ID is required when TERMII_MODE='live'."
                 )
-        if self.is_production and self.resolved_email_provider == "console":
+        if (
+            self.is_production
+            and self.resolved_email_provider == "console"
+            and not self.resolved_mock_otp_preview
+        ):
             raise ValueError("Console email sender cannot be used in production.")
         if self.is_production and self.resolved_email_provider == "termii":
-            if self.termii_mode != "live":
+            if self.termii_mode != "live" and not self.resolved_mock_otp_preview:
                 raise ValueError("Mock Termii provider cannot be used in production.")
         if self.kyc_provider not in _VALID_KYC_PROVIDERS:
             raise ValueError(
@@ -207,12 +221,40 @@ class Settings:
     def is_development(self) -> bool:
         return self.app_env == "development"
 
+    @property
+    def resolved_mock_otp_preview(self) -> bool:
+        """Whether the explicit mock OTP preview flag is enabled for this environment."""
+        if self.feature_mock_otp_preview is None:
+            return not self.is_production
+        return self.feature_mock_otp_preview
+
+    @property
+    def uses_mock_email_otp(self) -> bool:
+        """True only when email verification uses a non-live mock/console channel."""
+        provider = self.resolved_email_provider
+        if provider == "console":
+            return True
+        if provider == "termii":
+            return self.termii_mode == "mock"
+        return False
+
+    @property
+    def mock_otp_preview_active(self) -> bool:
+        """Never expose real OTPs: only active when the flag is on AND email is mock."""
+        return self.resolved_mock_otp_preview and self.uses_mock_email_otp
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """Return cached, validated application settings."""
     raw_origins = os.getenv("CORS_ORIGINS", "http://localhost:5173")
-    origins = tuple(o.strip() for o in raw_origins.split(",") if o.strip())
+    origins = tuple(o.strip().rstrip("/") for o in raw_origins.split(",") if o.strip())
+    raw_mock_otp_flag = os.getenv("FEATURE_MOCK_OTP_PREVIEW")
+    feature_mock_otp_preview = (
+        _parse_bool(raw_mock_otp_flag, default=False)
+        if raw_mock_otp_flag is not None and raw_mock_otp_flag.strip()
+        else None
+    )
 
     smtp_username = _optional_str("SMTP_USERNAME")
     default_from = smtp_username or "noreply@paysplit.local"
@@ -260,10 +302,12 @@ def get_settings() -> Settings:
         kyc_provider=os.getenv("KYC_PROVIDER", "mock").strip().lower(),
         mock_webhook_secret=_optional_str("MOCK_WEBHOOK_SECRET"),
         cors_origins=origins,
+        cors_origin_regex=_optional_str("CORS_ORIGIN_REGEX"),
         feature_wallet_to_salary_transfer=_parse_bool(
             os.getenv("FEATURE_WALLET_TO_SALARY_TRANSFER"),
             default=False,
         ),
+        feature_mock_otp_preview=feature_mock_otp_preview,
         email_provider=os.getenv("EMAIL_PROVIDER", "auto").strip().lower(),
         smtp_host=_optional_str("SMTP_HOST"),
         smtp_port=_parse_positive_int("SMTP_PORT", 587),

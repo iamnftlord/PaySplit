@@ -23,7 +23,12 @@ from app.core.security import (
 from app.models.email_verification import EmailVerification
 from app.models.user import User
 from app.schemas.auth import LoginRequest, RegisterRequest
-from app.services.email import EmailDeliveryError, EmailSender
+from app.services.email import (
+    ConsoleEmailSender,
+    EmailDeliveryError,
+    EmailSender,
+    TermiiEmailSender,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -57,7 +62,7 @@ def _issue_verification_code(
     settings: Settings,
     email_sender: EmailSender,
     now: datetime,
-) -> None:
+) -> str:
     """Invalidate prior unused codes, persist a new hashed code, and send email."""
     db.execute(
         update(EmailVerification)
@@ -89,6 +94,16 @@ def _issue_verification_code(
         raise
 
     db.commit()
+    return code
+
+
+def should_expose_mock_otp(settings: Settings, email_sender: EmailSender) -> bool:
+    """Return True only when mock OTP preview is explicitly active on a non-live channel."""
+    if not settings.mock_otp_preview_active:
+        return False
+    if isinstance(email_sender, ConsoleEmailSender):
+        return True
+    return isinstance(email_sender, TermiiEmailSender) and settings.termii_mode == "mock"
 
 
 def register_user(
@@ -97,14 +112,14 @@ def register_user(
     payload: RegisterRequest,
     settings: Settings,
     email_sender: EmailSender,
-) -> str:
+) -> tuple[str, str | None]:
     """Register a user safely without disclosing whether the email already exists."""
     now = datetime.now(UTC)
     existing = db.scalar(select(User).where(User.email == payload.email))
     if existing is not None:
         # Do not overwrite existing account data or leak account existence.
         logger.info("Duplicate registration attempt handled safely for user_id=%s", existing.id)
-        return NEUTRAL_REGISTER_MESSAGE
+        return NEUTRAL_REGISTER_MESSAGE, None
 
     user = User(
         first_name=payload.first_name,
@@ -119,9 +134,9 @@ def register_user(
     except IntegrityError:
         db.rollback()
         logger.info("Concurrent duplicate registration handled safely.")
-        return NEUTRAL_REGISTER_MESSAGE
+        return NEUTRAL_REGISTER_MESSAGE, None
 
-    _issue_verification_code(
+    code = _issue_verification_code(
         db,
         user=user,
         settings=settings,
@@ -129,7 +144,8 @@ def register_user(
         now=now,
     )
     resend_rate_limiter.record_only(f"resend:{payload.email}")
-    return NEUTRAL_REGISTER_MESSAGE
+    exposed_code = code if should_expose_mock_otp(settings, email_sender) else None
+    return NEUTRAL_REGISTER_MESSAGE, exposed_code
 
 
 def verify_email_code(
@@ -206,7 +222,7 @@ def resend_verification_code(
     email: str,
     settings: Settings,
     email_sender: EmailSender,
-) -> str:
+) -> tuple[str, str | None]:
     """Issue a new verification code subject to per-email cooldown and hourly limits."""
     # Rate-limit by normalized email regardless of account existence to avoid enumeration.
     resend_rate_limiter.check_and_record(
@@ -217,16 +233,17 @@ def resend_verification_code(
 
     user = db.scalar(select(User).where(User.email == email))
     if user is None or user.email_verified:
-        return NEUTRAL_RESEND_MESSAGE
+        return NEUTRAL_RESEND_MESSAGE, None
 
-    _issue_verification_code(
+    code = _issue_verification_code(
         db,
         user=user,
         settings=settings,
         email_sender=email_sender,
         now=datetime.now(UTC),
     )
-    return NEUTRAL_RESEND_MESSAGE
+    exposed_code = code if should_expose_mock_otp(settings, email_sender) else None
+    return NEUTRAL_RESEND_MESSAGE, exposed_code
 
 
 def authenticate_user(

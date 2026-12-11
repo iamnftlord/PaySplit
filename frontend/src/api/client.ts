@@ -109,6 +109,17 @@ export async function apiRequest<T>(
       );
     }
 
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!contentType.toLowerCase().includes("application/json")) {
+      throw new ApiError(
+        import.meta.env.PROD && !API_BASE_URL
+          ? "Backend API URL is not configured for this deployment (set VITE_API_BASE_URL)."
+          : `Expected JSON response from API but received ${contentType || "unknown content type"}.`,
+        502,
+        requestId
+      );
+    }
+
     return (await response.json()) as T;
   } catch (err) {
     if (timedOut) {

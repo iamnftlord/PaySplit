@@ -199,6 +199,7 @@ def test_mock_termii_http_endpoints_and_register_end_to_end(
     assert items[0]["channel"] == "email"
     assert items[0]["recipient"] == "termii-user@example.com"
     code = items[0]["code"]
+    assert reg_res.json()["dev_verification_code"] == code
 
     verify_res = client.post(
         "/auth/verify-email",
@@ -316,3 +317,71 @@ def test_production_disables_mock_termii_routes_and_blocks_mock_mode() -> None:
     prod_app = create_app(prod_settings)
     prod_client = TestClient(prod_app)
     assert prod_client.get("/mock/termii/outbox").status_code == 404
+
+
+def test_production_mock_otp_feature_flag_and_cors(
+    client: TestClient,
+) -> None:
+    provider = get_termii_provider(_termii_settings())
+    assert isinstance(provider, MockTermiiProvider)
+    provider.clear()
+
+    prod_flag_settings = _termii_settings(
+        app_env="production",
+        jwt_secret_key="a-very-strong-production-secret-32chars!",
+        payment_provider="paystack",
+        paystack_secret_key="sk_test_example_secret_12345",
+        email_provider="termii",
+        termii_mode="mock",
+        feature_mock_otp_preview=True,
+        cors_origins=("http://localhost:5173", "https://pay-split-psi.vercel.app"),
+    )
+    prod_flag_app = create_app(prod_flag_settings)
+    prod_flag_client = TestClient(prod_flag_app)
+    outbox_check = prod_flag_client.get(
+        "/mock/termii/outbox",
+        headers={"Origin": "https://pay-split-psi.vercel.app"},
+    )
+    assert outbox_check.status_code == 200
+    assert (
+        outbox_check.headers.get("access-control-allow-origin")
+        == "https://pay-split-psi.vercel.app"
+    )
+
+    app.dependency_overrides[get_settings] = lambda: prod_flag_settings
+    app.dependency_overrides[get_email_sender] = lambda: TermiiEmailSender(
+        prod_flag_settings, provider
+    )
+
+    reg_res = client.post(
+        "/auth/register",
+        headers={"Origin": "https://pay-split-psi.vercel.app"},
+        json={
+            "first_name": "Ada",
+            "last_name": "Vercel",
+            "email": "vercel-otp@example.com",
+            "password": "StrongPass!123",
+            "confirm_password": "StrongPass!123",
+        },
+    )
+    assert reg_res.status_code == 202
+    reg_body = reg_res.json()
+    assert len(reg_body["dev_verification_code"]) == 6
+    assert (
+        reg_res.headers.get("access-control-allow-origin")
+        == "https://pay-split-psi.vercel.app"
+    )
+
+    outbox_items = client.get(
+        "/mock/termii/outbox",
+        params={"recipient": "vercel-otp@example.com", "channel": "email"},
+    ).json()
+    assert len(outbox_items) == 1
+    assert outbox_items[0]["code"] == reg_body["dev_verification_code"]
+
+    verify_res = client.post(
+        "/auth/verify-email",
+        json={"email": "vercel-otp@example.com", "code": reg_body["dev_verification_code"]},
+    )
+    assert verify_res.status_code == 200
+    assert verify_res.json()["user"]["email_verified"] is True

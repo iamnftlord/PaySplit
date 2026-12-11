@@ -1,6 +1,11 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { loginUser } from "../api/auth";
+import {
+  loadPendingMockOtp,
+  loginUser,
+  savePendingMockOtp,
+  savePendingVerifyEmail,
+} from "../api/auth";
 import { ApiError } from "../api/client";
 import { AuthModalLayout } from "../components/AuthModalLayout";
 import { EyeIcon } from "../components/EyeIcon";
@@ -46,10 +51,9 @@ export function LoginPage() {
       setSession(session);
 
       if (!session.user.email_verified) {
-        try {
-          window.sessionStorage.setItem("paysplit_verify_email", session.user.email);
-        } catch {
-          // Ignore storage errors.
+        savePendingVerifyEmail(session.user.email);
+        if (!loadPendingMockOtp(session.user.email)) {
+          savePendingMockOtp(session.user.email, null);
         }
         navigate(`/verify-email?email=${encodeURIComponent(session.user.email)}`, {
           state: {
