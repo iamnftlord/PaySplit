@@ -173,7 +173,7 @@ def _cached_kyc_provider(
                 app_env,
             )
             return MockDojahKycProvider(liveness_threshold=dojah_liveness_threshold)
-        settings = Settings(
+        settings = get_settings(
             app_env=app_env,
             app_name="PaySplit",
             log_level="INFO",
